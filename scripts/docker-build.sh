@@ -26,6 +26,7 @@ Docker options:
   -h, --help            Show this help
 
 Docker builds use build/docker by default. Pass --build-dir to override it.
+Pass --board-version ID to select the firmware target (default: 602).
 
 Examples:
   scripts/docker-build.sh
@@ -145,11 +146,17 @@ fi
 RUN_ARGS=(
     --rm
     --env HOME=/tmp/m45-home
+    --env SOURCE_DATE_EPOCH
     --env M45_SDKCONFIG=/tmp/m45-sdkconfig
     --volume "$REPO_DIR:$REPO_DIR"
     --workdir "$REPO_DIR"
     --user "$(id -u):$(id -g)"
 )
+
+if [[ -f "$REPO_DIR/.git" ]]; then
+    git_common_dir="$(git -C "$REPO_DIR" rev-parse --path-format=absolute --git-common-dir)"
+    RUN_ARGS+=(--volume "$git_common_dir:$git_common_dir:ro")
+fi
 
 if [[ -t 0 && -t 1 ]]; then
     RUN_ARGS+=(-it)

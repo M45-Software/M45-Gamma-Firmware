@@ -94,6 +94,11 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     add_dependencies(${COMPONENT_LIB} build_info web_assets)
 endif()
 
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    M45_FIRMWARE_BOARD_VERSION="${M45_BOARD_VERSION}"
+    M45_FIRMWARE_PROJECT_NAME="${CMAKE_PROJECT_NAME}"
+)
+
 option(M45_ASIC_LOSS_METRICS "Build ASIC feed/RX loss instrumentation into status JSON" OFF)
 if(M45_ASIC_LOSS_METRICS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE M45_ASIC_LOSS_METRICS=1)

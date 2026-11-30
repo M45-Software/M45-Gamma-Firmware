@@ -43,8 +43,11 @@ jobs:
         run: bash scripts/test-host.sh
 
   firmware:
-    name: Firmware build and package
+    name: Board ${{ matrix.board }} firmware build and package
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        board: ['600', '601', '602', '603']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,9 +55,14 @@ jobs:
           persist-credentials: false
 
       - name: Build firmware and web flasher
-        run: scripts/docker-web-flasher.sh
+        env:
+          BOARD_VERSION: ${{ matrix.board }}
+        run: |
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          scripts/docker-web-flasher.sh --board-version "$BOARD_VERSION"
 
       - name: Backup-pool regression tests against the SDK cJSON
+        if: matrix.board == '602'
         run: |
           docker run --rm --env HOME=/tmp/m45-home \
             --user "$(id -u):$(id -g)" \
@@ -62,11 +70,16 @@ jobs:
             m45-gamma-firmware-build bash tests/run-backup-pools.sh
 
       - name: Check package outputs
+        env:
+          BOARD_VERSION: ${{ matrix.board }}
         run: |
           test -s dist/web-flasher/index.html
           test -s dist/web-flasher/esp-miner.bin
           test -s dist/web-flasher/canonical-releases.json
           shopt -s nullglob
-          firmware=(dist/web-flasher/esp-miner-factory-602-*.bin)
+          firmware=(dist/web-flasher/esp-miner-factory-"$BOARD_VERSION"-*.bin)
           test "${#firmware[@]}" -eq 1
           test -s "${firmware[0]}"
+          jq -e --arg board "$BOARD_VERSION" \
+            '.releases | length == 1 and .[0].board_version == $board' \
+            dist/web-flasher/canonical-releases.json >/dev/null

@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "m45_firmware_identity.h"
+
 /* Adapted from bitaxeorg/ESP-Miner v2.15.4, main/device_config.h (GPL-3.0). */
 static const AsicConfig ASIC_MAX = {M45_ASIC_BM1397, "BM1397", 425, 1400, 256, 168, 672, 20};
 static const AsicConfig ASIC_ULTRA = {M45_ASIC_BM1366, "BM1366", 485, 1200, 256, 112, 894, 2000};
@@ -91,11 +93,12 @@ const DeviceConfig *m45_board_profile_find(const char *board_version)
 
 const DeviceConfig *m45_board_profile_default(void)
 {
-    return m45_board_profile_find("602");
+    return m45_board_profile_find(M45_FIRMWARE_BOARD_VERSION);
 }
 
 const DeviceConfig *m45_board_profile_resolve(const char *recorded_board,
-                                             const char *axeos_board)
+                                             const char *axeos_board,
+                                             bool legacy_m45_config)
 {
     if (recorded_board != NULL && axeos_board != NULL &&
         strcmp(recorded_board, axeos_board) != 0) {
@@ -107,10 +110,11 @@ const DeviceConfig *m45_board_profile_resolve(const char *recorded_board,
     if (recorded_board != NULL) {
         return m45_board_profile_find(recorded_board);
     }
-    return m45_board_profile_default();
+    return legacy_m45_config ? m45_board_profile_find(M45_LEGACY_BOARD_VERSION)
+                             : m45_board_profile_default();
 }
 
-bool m45_board_profile_has_backend(const DeviceConfig *profile)
+bool m45_board_profile_matches_build(const DeviceConfig *profile)
 {
     return profile != NULL && profile == m45_board_profile_default();
 }

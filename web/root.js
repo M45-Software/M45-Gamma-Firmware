@@ -29,7 +29,7 @@ const LIMIT_RANGES={
 'limit-iout-fault':[6,33,0,LIMIT_MAX_DECIAMPS_A]};
 const REFRESH_WARN_MS=10000;
 const UPDATE_WEB_FLASHER_URL='https://m45-software.github.io/M45-Gamma-Firmware/';
-const UPDATE_RELEASES_URL=`${UPDATE_WEB_FLASHER_URL}canonical-releases.json`,UPDATE_ASSET_PREFIX='esp-miner-factory-602-';
+const UPDATE_RELEASES_URL=`${UPDATE_WEB_FLASHER_URL}canonical-releases.json`;
 const UPDATE_PRIVACY_KEY='m45_ignore_release_check_warning';
 const CAL_BASE_TIMEOUT_MS=180000,CAL_STEP_TIMEOUT_MS=90000,CAL_SAMPLE_POLL_MS=1000,CAL_BASE_SAMPLE_MS=20000,CAL_STEP_SAMPLE_MS=15000;
 const CAL_START_MV=1200,CAL_MIN_MV=750,CAL_DOWN_STEP_MV=10,CAL_UP_STEP_MV=5,CAL_SAFETY_MV=10;
@@ -50,8 +50,8 @@ let statsChartSamples=[{at:statsChartStartedAt,value:0,bucket:-1}],statsChartBes
 const metricSparklineSamples=new Map(),metricSparklineConfigs=new Map();
 let calibrationActive=false,calibrationAbort=false,asicPowerBusy=false,asicRestartBusy=false;
 let loadedWifiSsid='',wifiSettingsTestOk=true,wifiSettingsTestKey='',wifiSettingsTesting=false;
-let currentBuildVersion='',latestRelease=null,latestFactoryAsset=null,releaseCheckInFlight=false,releaseAutoCheckStarted=false;
-let otaSupported=false,otaUploadInFlight=false,otaLeaveAction=null,otaAllowNavigation=false;
+let currentBuildVersion='',firmwareBoard='',latestRelease=null,latestFactoryAsset=null,releaseCheckInFlight=false,releaseAutoCheckStarted=false;
+let otaSupported=false,otaBoardMatches=false,otaUploadInFlight=false,otaLeaveAction=null,otaAllowNavigation=false;
 let axeosUploadInFlight=false;
 let axeosReturnInFlight=false;
 let swarmRefreshInFlight=false,swarmAutoScanRequested=false,swarmLastAutoScan=0;
@@ -790,6 +790,8 @@ async function statusJson(){const r=await fetch('/api/status',{cache:'no-store',
 const s=await r.json().catch(()=>({error:r.status}));if(r.status===409){reloadFresh(s.page_token);throw new Error('refreshing')}
 if(!r.ok)throw new Error(s.error||r.status);if(!checkPageToken(s.page_token))throw new Error('refreshing');return s}
 function updateVersionFromStatus(s){currentBuildVersion=s.version||s.build_id||'unknown';otaSupported=s.ota_supported===true;
+firmwareBoard=String(s.firmware_board||'602');otaBoardMatches=!s.unsupported_board;
+$('update-web-flasher').classList.toggle('hidden',firmwareBoard!=='602'||!otaBoardMatches);
 txt('update-current',currentBuildVersion);txt('update-build-id',s.build_id||'unknown');txt('update-build-time',s.build_time||'unknown');
 syncOtaControls();syncAxeosInstallControls();if(latestRelease)renderLatestRelease(latestRelease);maybeAutoCheckRelease()}
 function releaseCompareVersion(v){return String(v||"").replace(/^cfg[0-9]+-/,"").replace(/-dirty$/,"").replace(/\+.*/,"")}
@@ -801,24 +803,26 @@ function localBool(key){try{return localStorage.getItem(key)==='1'}catch(_){retu
 function setLocalBool(key,value){try{if(value)localStorage.setItem(key,'1');else localStorage.removeItem(key)}catch(_){}}
 function setUpdateAvailable(available){$('update-badge').classList.toggle('hidden',!available)}
 function releaseVersion(release){return release&&String(release.tag_name||release.version||release.name||'')}
+function releaseMatchesBoard(release){return release&&String(release.board_version??'602')===firmwareBoard}
 function matchingFactoryAssets(release){const tag=releaseVersion(release),assets=Array.isArray(release&&release.assets)?release.assets:[];
+if(!releaseMatchesBoard(release))return [];
 const otaPath=release&&release.ota_path;if(otaPath){const name=String(otaPath).split('/').pop();return name&&name.endsWith('.bin')?[{name,path:otaPath}]:[]}
-return assets.filter(a=>a&&a.name&&a.name.startsWith(`${UPDATE_ASSET_PREFIX}${tag}`)&&a.name.endsWith('.bin'))}
+return assets.filter(a=>a&&a.name&&a.name.startsWith(`esp-miner-factory-${firmwareBoard}-${tag}`)&&a.name.endsWith('.bin'))}
 function factoryMirrorUrl(release,asset){return asset.path?new URL(asset.path,UPDATE_WEB_FLASHER_URL).href:`${UPDATE_WEB_FLASHER_URL}firmware/${encodeURIComponent(releaseVersion(release))}/${encodeURIComponent(asset.name)}`}
 function renderLatestRelease(release){latestRelease=release;const tag=releaseVersion(release)||'unknown';
 const same=currentMatchesReleaseTag(tag);setUpdateAvailable(!same);setUpdateState(same?'ok':'warn',same?'CURRENT':'NEW');
 const assets=matchingFactoryAssets(release);latestFactoryAsset=assets[0]||null;txt('update-latest',tag);
-txt('update-summary',same?'This device is current.':latestFactoryAsset?`Update available: ${tag}.`:`Update ${tag} is available, but no Gamma 602 image was found.`);
+txt('update-summary',same?'This device is current.':latestFactoryAsset?`Update available: ${tag}.`:`No board ${firmwareBoard} image was found for ${tag}.`);
 syncOtaControls()}
-async function checkLatestRelease(){if(releaseCheckInFlight)return;releaseCheckInFlight=true;
+async function checkLatestRelease(){if(releaseCheckInFlight||!otaBoardMatches)return;releaseCheckInFlight=true;
 $('update-check').disabled=true;setUpdateState('warn','CHECKING');setUpdateMessage('checking for updates...');
 try{const r=await fetch(UPDATE_RELEASES_URL,{cache:'no-store'});if(!r.ok)throw new Error(`release manifest ${r.status}`);
-const payload=await r.json(),releases=Array.isArray(payload)?payload:Array.isArray(payload&&payload.releases)?payload.releases:[];const latest=releases.find(x=>x&&!x.prerelease&&!x.draft);
+const payload=await r.json(),releases=Array.isArray(payload)?payload:Array.isArray(payload&&payload.releases)?payload.releases:[];const latest=releases.find(x=>releaseMatchesBoard(x)&&!x.prerelease&&!x.draft);
 if(!latest){setUpdateAvailable(false);latestFactoryAsset=null;syncOtaControls();setUpdateState('warn','NONE');txt('update-latest','--');txt('update-summary','No OTA update was found.');setUpdateMessage('no OTA update found','err');return}
 renderLatestRelease(latest);setUpdateMessage('update check complete','ok',true)}
 catch(e){setUpdateState('bad','FAILED');setUpdateMessage(`update check failed: ${e.message||e}`,'err')}
 finally{releaseCheckInFlight=false;$('update-check').disabled=false}}
-function maybeAutoCheckRelease(){if(releaseAutoCheckStarted||!currentBuildVersion||!localBool(UPDATE_PRIVACY_KEY))return;
+function maybeAutoCheckRelease(){if(releaseAutoCheckStarted||!otaBoardMatches||!currentBuildVersion||!localBool(UPDATE_PRIVACY_KEY))return;
 releaseAutoCheckStarted=true;checkLatestRelease()}
 function handleUpdateCheck(){if(localBool(UPDATE_PRIVACY_KEY)){checkLatestRelease();return}
 $('update-privacy-modal').classList.remove('hidden')}
@@ -828,11 +832,13 @@ $('update-privacy-modal').classList.add('hidden');checkLatestRelease()};
 $('update-web-flasher').href=UPDATE_WEB_FLASHER_URL;
 function setOtaState(cls,text){const el=$('ota-state');el.className=`pill ${cls||''}`.trim();el.textContent=text}
 function setOtaMessage(msg,cls='',fade=false){setStatus('ota-status',msg,cls,fade)}
-function syncOtaControls(){const file=$('ota-file').files&&$('ota-file').files[0];$('ota-upload').disabled=otaUploadInFlight||!otaSupported||!file;
+function syncOtaControls(){const file=$('ota-file').files&&$('ota-file').files[0],available=otaSupported&&otaBoardMatches;
+$('ota-upload').disabled=otaUploadInFlight||!available||!file;
 const installable=latestRelease&&latestFactoryAsset&&!currentMatchesReleaseTag(releaseVersion(latestRelease));
-$('ota-install-latest').disabled=otaUploadInFlight||!otaSupported||!installable;
-setOtaState(otaSupported?'ok':'warn',otaSupported?'READY':'UNAVAILABLE');
-txt('ota-summary',otaSupported?'Upload a M45 app image or Gamma 602 factory image.':'Flash once with the web flasher to enable OTA partitions.')}
+$('ota-install-latest').disabled=otaUploadInFlight||!available||!installable;
+if(!releaseCheckInFlight)$('update-check').disabled=!otaBoardMatches;
+setOtaState(available?'ok':'warn',available?'READY':'UNAVAILABLE');
+txt('ota-summary',available?`Upload an M45 app or factory image for board ${firmwareBoard}.`:otaSupported?'Recover this board with USB or retained AxeOS.':'Flash once with the web flasher to enable OTA partitions.')}
 function uploadOtaBlob(blob,label){return new Promise((resolve,reject)=>{if(otaUploadInFlight){reject(new Error('OTA already running'));return}
 otaUploadInFlight=true;syncOtaControls();$('ota-progress').value=0;setOtaState('warn','UPDATING');setOtaMessage(`uploading ${label}...`);
 const xhr=new XMLHttpRequest();xhr.open('POST','/api/ota');xhr.setRequestHeader('X-Page-Token',PAGE_TOKEN);
@@ -861,7 +867,7 @@ if(xhr.status>=200&&xhr.status<300){$('axeos-progress').value=start+span;resolve
 xhr.onerror=()=>reject(new Error('upload failed'));xhr.send(file)})}
 async function installAxeos(){if(axeosUploadInFlight)return;const legacy=val('axeos-format')==='legacy';
 const app=legacy?$('axeos-app-file').files[0]:$('axeos-single-file').files[0],www=legacy?$('axeos-www-file').files[0]:null;if(!app||(legacy&&!www))return;
-if(!confirm('Install AxeOS and reboot this Gamma 602 into Bitaxe firmware?'))return;axeosUploadInFlight=true;syncAxeosInstallControls();$('axeos-progress').value=0;setStatus('axeos-install-status',legacy?'uploading www.bin...':'uploading AxeOS firmware...');
+if(!confirm('Install AxeOS and reboot this miner into Bitaxe firmware?'))return;axeosUploadInFlight=true;syncAxeosInstallControls();$('axeos-progress').value=0;setStatus('axeos-install-status',legacy?'uploading www.bin...':'uploading AxeOS firmware...');
 try{if(legacy){await uploadAxeosFile('/api/axeos/www',www,0,35);setStatus('axeos-install-status','www.bin installed; uploading esp-miner.bin...')}
 await uploadAxeosFile('/api/axeos/install',app,legacy?35:0,legacy?65:100);$('axeos-progress').value=100;setAxeosInstallState('ok','REBOOTING');setStatus('axeos-install-status','AxeOS installed; rebooting...','ok')}
 catch(e){axeosUploadInFlight=false;syncAxeosInstallControls();setAxeosInstallState('bad','FAILED');setStatus('axeos-install-status',`AxeOS install failed: ${e.message||e}`,'err')}}

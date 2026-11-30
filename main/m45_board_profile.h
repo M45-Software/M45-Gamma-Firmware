@@ -69,8 +69,9 @@ typedef struct {
 const DeviceConfig *m45_board_profile_find(const char *board_version);
 const DeviceConfig *m45_board_profile_default(void);
 
-/* NULL means no identity was recorded. Empty, unknown, and conflicting
- * identities do not select the default profile. */
+/* NULL means no identity was recorded. Unbound legacy M45 installations
+ * use the 602 profile. Blank installations use the selected build profile. */
 const DeviceConfig *m45_board_profile_resolve(const char *recorded_board,
-                                             const char *axeos_board);
-bool m45_board_profile_has_backend(const DeviceConfig *profile);
+                                             const char *axeos_board,
+                                             bool legacy_m45_config);
+bool m45_board_profile_matches_build(const DeviceConfig *profile);

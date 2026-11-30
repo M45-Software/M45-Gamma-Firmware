@@ -12,7 +12,7 @@
 <section id=unsupported-board-panel class='panel full fault hidden'><div class=fault-head><div>
 <div class=label>Unsupported Hardware</div><div class='value small'>AxeOS board <span id=unsupported-board-version>--</span></div></div>
 <span class='pill bad'>ASIC DISABLED</span></div>
-<p class=subvalue>M45 Gamma supports board 602 only. Return to the retained AxeOS firmware to restore this device.</p>
+<p class=subvalue>M45 could not verify this board for the current build. Use a matching USB image or return to the retained AxeOS firmware.</p>
 <div class=unsupported-actions><button id=axeos-return class=danger type=button>Return to AxeOS</button>
 <span id=axeos-return-status class=status-text></span></div></section>
 <section id=fault-panel class='panel full fault hidden' role=alert><div class=fault-head><div id=fault-title class=label>Safety Shutdown</div>
@@ -89,14 +89,14 @@
 <span id=update-status class=status-text></span></article>
 <article class='panel full update-card'><div class=metric-head><div class=label>Upload Firmware</div>
 <span id=ota-state class=pill>READY</span></div>
-<div id=ota-summary class=subvalue>Upload a M45 app image or Gamma 602 factory image.</div>
+<div id=ota-summary class=subvalue>Upload an M45 app or factory image for this board.</div>
 <div class=ota-picker><input id=ota-file type=file accept='.bin,application/octet-stream'>
 <button id=ota-upload class=secondary type=button disabled>Upload &amp; Install</button></div>
 <progress id=ota-progress class=ota-progress max=100 value=0></progress>
 <span id=ota-status class=status-text></span></article>
 <article class='panel full update-card axeos-card'><div class=metric-head><div class=label>Install AxeOS</div>
 <span id=axeos-install-state class='pill warn'>READY</span></div>
-<div class=subvalue>Return this Gamma 602 to official Bitaxe firmware. Settings in the AxeOS <code>main</code> namespace are preserved.</div>
+<div class=subvalue>Return this miner to official Bitaxe firmware. Settings in the AxeOS <code>main</code> namespace are preserved.</div>
 <div class='field axeos-format'><label for=axeos-format>Release format</label><select id=axeos-format>
 <option value=single>New single-file factory image</option><option value=legacy>Legacy esp-miner.bin + www.bin</option></select></div>
 <div id=axeos-single-picker class=axeos-picker><label for=axeos-single-file>Factory image</label>

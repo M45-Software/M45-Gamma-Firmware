@@ -33,7 +33,7 @@ Options:
   --build-dir DIR       ESP-IDF build directory (default: $BUILD_DIR)
   --output DIR          OTA output directory (default: $OUTPUT_DIR)
   --version TEXT        Firmware version for factory image name
-  --board-version N     Bitaxe board version for factory image naming (default: $BOARD_VERSION)
+  --board-version ID    Bitaxe hardware target (default: $BOARD_VERSION)
   -h, --help            Show this help
 EOF
 }
@@ -135,11 +135,17 @@ fi
 RUN_ARGS=(
     --rm
     --env HOME=/tmp/m45-home
+    --env SOURCE_DATE_EPOCH
     --env M45_SDKCONFIG=/tmp/m45-sdkconfig
     --volume "$REPO_DIR:$REPO_DIR"
     --workdir "$REPO_DIR"
     --user "$(id -u):$(id -g)"
 )
+
+if [[ -f "$REPO_DIR/.git" ]]; then
+    git_common_dir="$(git -C "$REPO_DIR" rev-parse --path-format=absolute --git-common-dir)"
+    RUN_ARGS+=(--volume "$git_common_dir:$git_common_dir:ro")
+fi
 
 if [[ -n "$VERSION" ]]; then
     RUN_ARGS+=(--env "M45_RELEASE_VERSION=$VERSION")
@@ -161,11 +167,10 @@ docker run "${RUN_ARGS[@]}" "$IMAGE" \
         version="$3"
         board_version="$4"
 
-        scripts/build.sh --build-dir "$build_dir" --build
+        scripts/build.sh --build-dir "$build_dir" --board-version "$board_version" --build
 
         rm -rf "$output_dir"
         mkdir -p "$output_dir"
-        cp "$build_dir/M45-Gamma-602.bin" "$output_dir/M45-Firmware.bin"
 
         package_dir="$(mktemp -d "$output_dir/.web-flasher.XXXXXX")"
         cleanup() {
@@ -186,6 +191,7 @@ docker run "${RUN_ARGS[@]}" "$IMAGE" \
         }
         cp "$factory_image" "$output_dir/$(basename "$factory_image")"
         cp "$package_dir/esp-miner.bin" "$output_dir/esp-miner.bin"
+        cp "$package_dir/esp-miner.bin" "$output_dir/M45-Firmware.bin"
 
         if [[ -f "$package_dir/version.txt" ]]; then
             cp "$package_dir/version.txt" "$output_dir/version.txt"

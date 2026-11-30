@@ -9,6 +9,7 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_DIR="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 SDKCONFIG="${M45_SDKCONFIG:-$REPO_DIR/sdkconfig}"
 BUILD_DIR="${M45_BUILD_DIR:-build}"
+BOARD_VERSION=""
 IDF_EXPORT="${IDF_EXPORT_SCRIPT:-}"
 BUILD=0
 FLASH_PORT=""
@@ -35,6 +36,7 @@ Pool:
   --manual-diff
 
 Device:
+  --board-version ID
   --hostname NAME
   --freq MHZ
   --voltage MV
@@ -249,6 +251,16 @@ while [[ $# -gt 0 ]]; do
             [[ -n "$BUILD_DIR" ]] || die "--build-dir requires a value"
             shift
             ;;
+        --board-version)
+            need_value "$1" "${2-}"
+            BOARD_VERSION="$2"
+            shift 2
+            ;;
+        --board-version=*)
+            BOARD_VERSION="${1#*=}"
+            need_value "--board-version" "$BOARD_VERSION"
+            shift
+            ;;
         --sdkconfig)
             need_value "$1" "${2-}"
             SDKCONFIG="$2"
@@ -320,7 +332,11 @@ add_update CONFIG_PARTITION_TABLE_CUSTOM_FILENAME string "partitions_canonical.c
 add_update CONFIG_PARTITION_TABLE_FILENAME string "partitions_canonical.csv"
 
 run_idf() {
-    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$SDKCONFIG" "$@"
+    local options=(-B "$BUILD_DIR" -DSDKCONFIG="$SDKCONFIG")
+    if [[ -n "$BOARD_VERSION" ]]; then
+        options+=("-DM45_BOARD_VERSION=$BOARD_VERSION")
+    fi
+    idf.py "${options[@]}" "$@"
 }
 
 if [[ ! -f "$SDKCONFIG" ]]; then

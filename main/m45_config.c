@@ -469,9 +469,11 @@ static bool import_axeos_config(m45_config_t *config)
         return false;
     }
 
-    g_imported_board_identity_present = true;
-    strlcpy(g_imported_board_version, g_axeos_board_version,
-            sizeof(g_imported_board_version));
+    if (!g_imported_board_identity_present) {
+        g_imported_board_identity_present = true;
+        strlcpy(g_imported_board_version, g_axeos_board_version,
+                sizeof(g_imported_board_version));
+    }
     (void)read_string(nvs, "wifissid", config->wifi_ssid,
                       sizeof(config->wifi_ssid));
     (void)read_string(nvs, "wifipass", config->wifi_password,
@@ -491,12 +493,12 @@ const DeviceConfig *m45_config_board_profile(void)
 {
     return m45_board_profile_resolve(
         g_imported_board_identity_present ? g_imported_board_version : NULL,
-        g_axeos_board_identity_present ? g_axeos_board_version : NULL);
+        g_axeos_board_identity_present ? g_axeos_board_version : NULL, false);
 }
 
 bool m45_config_hardware_identity_allowed(void)
 {
-    return m45_board_profile_has_backend(m45_config_board_profile());
+    return m45_board_profile_matches_build(m45_config_board_profile());
 }
 
 const char *m45_config_imported_board_version(void)
@@ -778,6 +780,13 @@ esp_err_t m45_config_load(void)
     const bool has_m45_config = has_schema ||
         nvs_find_key(nvs, "wifi_ssid", NULL) == ESP_OK ||
         nvs_find_key(nvs, "pool_host", NULL) == ESP_OK;
+    if (read_string(nvs, M45_IMPORTED_BOARD_KEY, g_imported_board_version,
+                    sizeof(g_imported_board_version))) {
+        g_imported_board_identity_present = true;
+    } else if (nvs_find_key(nvs, M45_IMPORTED_BOARD_KEY, NULL) == ESP_OK) {
+        g_imported_board_identity_present = true;
+        strlcpy(g_imported_board_version, "unknown", sizeof(g_imported_board_version));
+    }
     if (!has_m45_config) {
         nvs_close(nvs);
         if (import_axeos_config(&loaded)) {
@@ -789,12 +798,25 @@ esp_err_t m45_config_load(void)
             return err;
         }
     }
-    if (read_string(nvs, M45_IMPORTED_BOARD_KEY, g_imported_board_version,
-                    sizeof(g_imported_board_version))) {
-        g_imported_board_identity_present = true;
-    } else if (nvs_find_key(nvs, M45_IMPORTED_BOARD_KEY, NULL) == ESP_OK) {
-        g_imported_board_identity_present = true;
-        strlcpy(g_imported_board_version, "unknown", sizeof(g_imported_board_version));
+    if (!g_imported_board_identity_present) {
+        const DeviceConfig *profile = m45_board_profile_resolve(
+            NULL, g_axeos_board_identity_present ? g_axeos_board_version : NULL,
+            has_m45_config);
+        if (profile != NULL) {
+            // Preserve the board across settings-only resets and later USB
+            // updates that skip NVS. There is no user setting for this key.
+            err = nvs_set_str(nvs, M45_IMPORTED_BOARD_KEY, profile->board_version);
+            if (err == ESP_OK) {
+                err = nvs_commit(nvs);
+            }
+            if (err != ESP_OK) {
+                nvs_close(nvs);
+                return err;
+            }
+            strlcpy(g_imported_board_version, profile->board_version,
+                    sizeof(g_imported_board_version));
+            g_imported_board_identity_present = true;
+        }
     }
     if (stored_schema > M45_CONFIG_SCHEMA_VERSION) {
         ESP_LOGW(TAG, "stored config schema %lu is newer than supported schema %lu; erasing settings",

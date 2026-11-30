@@ -2,7 +2,7 @@
 
 ![M45 Bitaxe web dashboard](docs/screenshots/dashboard.png)
 
-M45 is experimental firmware for Bitaxe Gamma 602 miners. It gives the Gamma a
+M45 is experimental firmware for single-chip Bitaxe Gamma miners. It gives the Gamma a
 local web dashboard, QR-assisted setup, weighted multi-pool mining, and opt-in
 overclock controls while booting at stock ASIC settings by default.
 
@@ -50,7 +50,8 @@ ESP-Miner-compatible API routes.
 
 ### Hardware
 
-This firmware targets Bitaxe Gamma 602 hardware:
+The experimental hardware branch builds for Bitaxe Gamma `600`, `601`,
+`602`, and `603`. These revisions share the following hardware:
 
 - ESP32-S3 with 16 MB flash and octal PSRAM.
 - BM1370 ASIC, stock default `525 MHz` at `1150 mV`.
@@ -58,9 +59,8 @@ This firmware targets Bitaxe Gamma 602 hardware:
 - EMC2101 fan controller on the Bitaxe I2C bus.
 - SSD1306 OLED at `0x3c`, `128x32`, on the Bitaxe I2C bus.
 
-The experimental hardware branch recognizes the built-in profiles from
+M45 also recognizes the built-in profiles from
 [ESP-Miner v2.15.4](https://github.com/bitaxeorg/ESP-Miner/tree/d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80).
-Gamma 602 is currently the only profile with an enabled hardware backend.
 
 | Family | Board IDs | ASICs | Power control | Cooling and ASIC temperature |
 | --- | --- | --- | --- | --- |
@@ -78,7 +78,9 @@ Gamma 602 is currently the only profile with an enabled hardware backend.
 | Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 |
 
 The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
-display. Physical validation of the experimental branch is pending.
+display. The table lists the tracked upstream hardware. Currently the single-chip
+Gamma revisions have a build target. Firmware builds and packaging are checked
+in CI for all four. Physical validation of the experimental branch is pending.
 
 ### First Boot
 
@@ -134,28 +136,32 @@ OTA accepts either:
   existing Wi-Fi, hostname, and selected Stratum V1 pool settings before
   writing M45 configuration. Stratum V2 and hardware tuning settings are not
   imported.
-- `esp-miner-factory-602-*.bin`, the merged single-file image used by the USB
+- `esp-miner-factory-<board>-*.bin`, the merged single-file image used by the USB
   web flasher and full-flash tools.
 - `M45-Firmware.bin`, a compatibility copy of the raw application image in
   local OTA packages.
 
-Canonical releases publish `esp-miner.bin` and the merged factory image directly
-to GitHub Pages. Run the **Web Flasher Pages** workflow on the release branch
+Canonical Gamma 602 releases publish `esp-miner.bin` and the merged factory
+image directly to GitHub Pages. Run the **Web Flasher Pages** workflow on the release branch
 with a required semantic version such as `v0.1.0`; that version is embedded in
 the application and written to `canonical-releases.json`. GitHub Pages is the
 only update channel for v0.1.0 and later.
 
 The AxeOS settings importer runs only when no M45 configuration exists. M45
 checks the board identity in the AxeOS `main` NVS namespace on every boot and
-compares it with any recorded identity. It reads that namespace without writing
-to it. An unsupported, unknown, or conflicting identity starts Wi-Fi and its
-dashboard with ASIC controls disabled. On recognized boards with the original
-pinout, an available OLED shows the recovery prompt. Press BOOT at that prompt
-or choose **Return to AxeOS** in the dashboard to boot a validated retained
-`esp-miner` application partition. A fresh full flash with erased settings is
-treated as an explicit Gamma 602 installation.
+compares it with the saved identity and firmware target. It reads the AxeOS
+namespace without writing to it. An unsupported, unknown, or conflicting
+identity starts Wi-Fi and its dashboard with ASIC controls disabled. On
+recognized boards with the original pinout, an available OLED shows the
+recovery prompt. Press BOOT at that prompt or choose **Return to AxeOS** in the
+dashboard to boot a validated retained `esp-miner` application partition.
 
-OTA images carry a Gamma 602 board identity and a configuration epoch. Firmware
+A fresh USB installation with erased settings records the image's board ID.
+An older M45 installation without a saved board ID or AxeOS identity is
+treated as Gamma 602. Settings-only resets preserve the saved board ID.
+
+OTA images carry a board identity and a configuration epoch. Select an image
+for the board shown in the dashboard. Firmware
 release numbers may move forward or backward. When installing firmware with an
 older configuration epoch, settings are erased before it boots. At startup,
 firmware also checks the stored settings schema before reading any setting; a
@@ -173,7 +179,7 @@ new merged single-file factory image or the legacy `esp-miner.bin` plus matching
 `www.bin` pair. Merged images contribute only their application image; M45 does
 not rewrite the bootloader, partition table, or NVS during an AxeOS install.
 
-After an OTA reboot, Gamma 602 hardware initialization runs before mining starts.
+After an OTA reboot, board identification and hardware initialization run before mining starts.
 Configuration-epoch checks erase incompatible newer settings before older
 firmware reads them.
 
@@ -240,6 +246,21 @@ scripts/docker-build.sh
 
 Firmware artifacts are written to `build/docker/`. Docker builds use repository
 defaults and do not embed local Wi-Fi or pool settings.
+
+The default target is Gamma 602. Select an experimental Gamma revision with
+`--board-version` and use a distinct build and output directory for each board.
+For example, build the Gamma 603 firmware and web-flasher package with:
+
+```sh
+scripts/docker-web-flasher.sh --board-version 603 --build-dir build/603 --output dist/603
+```
+
+`scripts/build.sh`, `scripts/docker-build.sh`, and `scripts/docker-ota.sh`
+also accept `--board-version`.
+
+For reproducible binaries, build the same source revision with the same SDK,
+board, and release label. Set `SOURCE_DATE_EPOCH` to a fixed Unix timestamp
+such as `git show -s --format=%ct HEAD`. The Docker scripts forward it.
 
 Flash from Docker on Linux:
 

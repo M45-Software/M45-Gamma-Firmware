@@ -2198,7 +2198,7 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
     reset_power_average_window();
 
     set_hw_status("regulator init");
-    ESP_LOGI(TAG, "initializing TPS546 for Gamma 602");
+    ESP_LOGI(TAG, "initializing TPS546 for Gamma %s", state->DEVICE_CONFIG.board_version);
     ret = TPS546_init(gamma_tps546_config());
     if (ret != ESP_OK) {
         return shutdown_and_return(state, "TPS546 init failed", ret);
@@ -2297,8 +2297,9 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         xTaskGetTickCount() + pdMS_TO_TICKS(DOMAIN_REBOOT_STARTUP_GRACE_MS);
     set_hw_status("ready");
 
-    ESP_LOGI(TAG, "Gamma 602 ASIC ready: %u chip(s), %.0f MHz, %d mV",
-             g_chip_count, state->POWER_MANAGEMENT_MODULE.actual_frequency,
+    ESP_LOGI(TAG, "Gamma %s ASIC ready: %u chip(s), %.0f MHz, %d mV",
+             state->DEVICE_CONFIG.board_version, g_chip_count,
+             state->POWER_MANAGEMENT_MODULE.actual_frequency,
              g_commanded_voltage_mv);
     return ESP_OK;
 }

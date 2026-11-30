@@ -7,7 +7,7 @@ REPO_DIR="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="build/docker"
 OUTPUT_DIR="dist/web-flasher"
 VERSION=""
-BOARD_VERSION="602"
+BOARD_VERSION=""
 
 usage() {
     cat <<'EOF'
@@ -18,7 +18,7 @@ Options:
   --build-dir DIR   ESP-IDF build directory (default: build/docker)
   --output DIR      Web flasher output directory (default: dist/web-flasher)
   --version TEXT    Firmware version for page and factory image name
-  --board-version N Bitaxe board version for factory image naming (default: 602)
+  --board-version ID  Require this Bitaxe board identity in the built firmware
   -h, --help        Show this help
 EOF
 }
@@ -91,8 +91,11 @@ cd "$REPO_DIR"
 ARGS=(
     --build-dir "$BUILD_DIR"
     --output "$OUTPUT_DIR"
-    --board-version "$BOARD_VERSION"
 )
+
+if [[ -n "$BOARD_VERSION" ]]; then
+    ARGS+=(--board-version "$BOARD_VERSION")
+fi
 
 if [[ -n "$VERSION" ]]; then
     ARGS+=(--version "$VERSION")

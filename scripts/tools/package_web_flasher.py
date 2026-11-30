@@ -3,6 +3,7 @@ import argparse
 import html
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,10 @@ NVS_SIZE = 0x6000
 PARTITION_TABLE_OFFSET = 0x8000
 PARTITION_TABLE_MAGIC = b"\xaa\x50"
 ESP_APP_MAGIC = b"\xe9"
+ESP_APP_DESC_OFFSET = 32
+ESP_APP_DESC_MAGIC = b"\x32\x54\xcd\xab"
+ESP_APP_PROJECT_OFFSET = 48
+ESP_APP_PROJECT_SIZE = 32
 OTA_FIRMWARE_NAME = "esp-miner.bin"
 
 
@@ -117,14 +122,25 @@ def validate_factory_image(path):
         raise ValueError(f"{path} does not contain a partition table at 0x{PARTITION_TABLE_OFFSET:x}")
 
 
-def copy_ota_image(build_dir, output_dir, flasher_args):
-    app_filename = flasher_args["app"]["file"]
-    source = build_dir / app_filename
-    if not source.exists():
-        raise FileNotFoundError(f"app firmware '{source}' does not exist")
+def read_app_board_version(source):
     with source.open("rb") as app:
         if app.read(1) != ESP_APP_MAGIC:
             raise ValueError(f"{source} is not an ESP application image")
+        app.seek(ESP_APP_DESC_OFFSET)
+        descriptor = app.read(ESP_APP_PROJECT_OFFSET + ESP_APP_PROJECT_SIZE)
+    if (len(descriptor) != ESP_APP_PROJECT_OFFSET + ESP_APP_PROJECT_SIZE
+            or not descriptor.startswith(ESP_APP_DESC_MAGIC)):
+        raise ValueError(f"{source} does not have an ESP application descriptor")
+    name, terminator, _ = descriptor[ESP_APP_PROJECT_OFFSET:].partition(b"\0")
+    if terminator and name == b"M45-Gamma-602":
+        return DEFAULT_BOARD_VERSION
+    match = re.fullmatch(rb"M45-Board-([0-9]+(?:\.[0-9]+)?)", name)
+    if terminator and match and match[1] != b"602":
+        return match[1].decode("ascii")
+    raise ValueError(f"{source} does not identify an M45 board")
+
+
+def copy_ota_image(source, output_dir):
     destination = output_dir / OTA_FIRMWARE_NAME
     shutil.copy2(source, destination)
     return destination
@@ -171,6 +187,7 @@ def write_index(output_dir, name, version, firmware_name, board_version):
         "nvsSize": NVS_SIZE,
         "bundledRelease": {
             "version": version,
+            "board_version": board_version,
             "name": f"{version} bundled build",
             "path": firmware_name,
             "source": "bundled",
@@ -214,9 +231,9 @@ code { background: #111518; border: 1px solid var(--line); border-radius: 5px; p
 </head>
 <body>
 <main>
-<div class="top"><a href="__REPO_URL__">M45 Firmware</a><span>Board 602</span></div>
+<div class="top"><a href="__REPO_URL__">M45 Firmware</a><span>Board __BOARD_VERSION__</span></div>
 <h1>__NAME__</h1>
-<p class="lead">Flash Bitaxe Gamma 602 firmware from Chrome or Edge using USB serial.</p>
+<p class="lead">Flash firmware over USB from Chrome or Edge.</p>
 <section class="panel">
 <div class="field">
 <label for="firmware-select">Firmware</label>
@@ -231,7 +248,6 @@ code { background: #111518; border: 1px solid var(--line); border-radius: 5px; p
 <section class="panel warning">
 <strong>Hardware warning</strong>
 <ul>
-<li>This firmware is for Bitaxe Gamma 602 hardware.</li>
 <li>Default flashing skips NVS at <code>0x9000-0xefff</code> so M45 settings stay intact.</li>
 <li>Select erase settings when flashing from stock Bitaxe/ESP-Miner or other firmware.</li>
 <li>Overclocking or bad cooling can permanently damage hardware.</li>
@@ -264,8 +280,11 @@ function releaseLabel(release) {
 function normalizeRelease(release) {
   const path = release && (release.flash_path || release.path);
   if (!release || !release.version || !path) return null;
+  const boardVersion = String(release.board_version ?? "602");
+  if (boardVersion !== CONFIG.boardVersion) return null;
   return {
     version: String(release.version),
+    board_version: boardVersion,
     name: release.name ? String(release.name) : String(release.version),
     path: String(path),
     digest: release.digest ? String(release.digest) : "",
@@ -457,6 +476,7 @@ loadReleases();
     replacements = {
         "__TITLE__": html.escape(name, quote=True),
         "__NAME__": html.escape(name),
+        "__BOARD_VERSION__": html.escape(board_version),
         "__REPO_URL__": html.escape(REPO_URL, quote=True),
         "__ESPTOOL_JS_URL__": html.escape(ESPTOOL_JS_URL, quote=True),
         "__CONFIG__": json.dumps(config),
@@ -472,27 +492,31 @@ def main():
     parser.add_argument("--output", default="dist/web-flasher")
     parser.add_argument("--name", default=DEFAULT_NAME)
     parser.add_argument("--version", default=None)
-    parser.add_argument("--board-version", default=DEFAULT_BOARD_VERSION)
+    parser.add_argument("--board-version", help="Require this board identity in the built firmware")
     parser.add_argument("--firmware-name", default=None)
     args = parser.parse_args()
 
     build_dir = pathlib.Path(args.build_dir).resolve()
     output_dir = pathlib.Path(args.output).resolve()
     version = args.version or default_version()
-    firmware_name = args.firmware_name or default_firmware_name(args.board_version, version)
-
     try:
         flasher_args = load_flash_args(build_dir)
+        app = build_dir / flasher_args["app"]["file"]
+        board_version = read_app_board_version(app)
+        if args.board_version and args.board_version != board_version:
+            raise ValueError(f"firmware targets board {board_version}, expected {args.board_version}")
+        firmware_name = args.firmware_name or default_firmware_name(board_version, version)
         if output_dir.exists():
             shutil.rmtree(output_dir)
         output_dir.mkdir(parents=True)
 
-        ota_firmware = copy_ota_image(build_dir, output_dir, flasher_args)
+        ota_firmware = copy_ota_image(app, output_dir)
         firmware = merge_flash_parts(build_dir, output_dir, firmware_name, flasher_args)
         canonical_manifest = {
             "releases": [
                 {
                     "version": version,
+                    "board_version": board_version,
                     "name": version,
                     "ota_path": OTA_FIRMWARE_NAME,
                     "flash_path": firmware_name,
@@ -502,7 +526,7 @@ def main():
         (output_dir / "canonical-releases.json").write_text(
             json.dumps(canonical_manifest, indent=2) + "\n"
         )
-        write_index(output_dir, args.name, version, firmware_name, args.board_version)
+        write_index(output_dir, args.name, version, firmware_name, board_version)
         (output_dir / "version.txt").write_text(version + "\n")
     except (
         KeyError,

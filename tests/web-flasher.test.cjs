@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
-const {execFileSync} = require('node:child_process');
-const {mkdtempSync, readFileSync, rmSync} = require('node:fs');
+const {execFileSync, spawnSync} = require('node:child_process');
+const {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {pathToFileURL} = require('node:url');
@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const {inflateSync} = require('node:zlib');
 
 const output = mkdtempSync(join(tmpdir(), 'm45-flasher-test-'));
+const packager = resolve(__dirname, '../scripts/tools/package_web_flasher.py');
 after(() => rmSync(output, {recursive: true, force: true}));
 execFileSync('python3', ['-c', `
 import importlib.util, pathlib, sys
@@ -16,12 +17,48 @@ spec = importlib.util.spec_from_file_location('packager', sys.argv[1])
 packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packager)
 packager.write_index(pathlib.Path(sys.argv[2]), 'Gamma', 'test', 'factory.bin', '602')
-`, resolve(__dirname, '../scripts/tools/package_web_flasher.py'), output]);
+`, packager, output]);
 const html = readFileSync(join(output, 'index.html'), 'utf8');
 const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
 const config = JSON.parse(script.match(/const CONFIG = (.*);/)[1]);
 const functions = script.slice(script.indexOf('function flashParts('), script.indexOf('select.addEventListener('));
 const image = Uint8Array.from({length: 0x30000}, (_, i) => (i * 71 + (i >>> 8)) & 255);
+
+test('flasher release selection keeps its board and accepts a legacy 602 manifest', () => {
+  const normalize = script.slice(script.indexOf('function normalizeRelease('),
+    script.indexOf('async function loadManifestReleases('));
+  const legacy = {version: 'v1.0.0', flash_path: 'legacy.bin'};
+  const gamma603 = {...legacy, board_version: '603'};
+  const other = {...legacy, board_version: '601'};
+  for (const board of ['602', '603']) {
+    const ui = vm.createContext({CONFIG: {boardVersion: board}});
+    vm.runInContext(normalize, ui);
+    assert.equal(ui.normalizeRelease(other), null);
+    assert.equal(ui.normalizeRelease(legacy)?.board_version, board === '602' ? '602' : undefined);
+    assert.equal(ui.normalizeRelease(gamma603)?.board_version, board === '603' ? '603' : undefined);
+  }
+});
+
+test('packaging rejects a mismatched board before replacing existing files', () => {
+  const build = join(output, 'build');
+  const dist = join(output, 'dist');
+  mkdirSync(build);
+  mkdirSync(dist);
+  const app = Buffer.alloc(112);
+  app[0] = 0xE9;
+  app.writeUInt32LE(0xABCD5432, 32);
+  app.write('M45-Board-603', 80);
+  writeFileSync(join(build, 'app.bin'), app);
+  writeFileSync(join(build, 'flasher_args.json'), JSON.stringify({app: {file: 'app.bin'}}));
+  const existing = join(dist, 'existing');
+  writeFileSync(existing, 'retain');
+
+  const result = spawnSync('python3', [packager, '--build-dir', build,
+    '--output', dist, '--board-version', '602', '--version', 'test'], {encoding: 'utf8'});
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /firmware targets board 603, expected 602/);
+  assert.equal(readFileSync(existing, 'utf8'), 'retain');
+});
 
 test('generated flash parts preserve NVS boundaries and every binary byte', () => {
   const ui = vm.createContext({CONFIG: config, NVS_END: config.nvsStart + config.nvsSize, Uint8Array});

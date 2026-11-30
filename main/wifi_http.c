@@ -626,17 +626,20 @@ static esp_err_t validate_ota_identity(const esp_partition_t *partition,
         strlcpy(message, "firmware identity is unreadable", message_size);
         return ESP_ERR_INVALID_RESPONSE;
     }
-    if (strcmp(candidate.project_name, "M45-Firmware") == 0) {
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, M45_LEGACY_BOARD_VERSION) == 0 &&
+        strncmp(candidate.project_name, "M45-Firmware", sizeof(candidate.project_name)) == 0) {
         *config_epoch = 0;
         return ESP_OK;
     }
-    if (strcmp(candidate.project_name, M45_FIRMWARE_PROJECT_NAME) != 0) {
+    if (strncmp(candidate.project_name, M45_FIRMWARE_PROJECT_NAME,
+                sizeof(candidate.project_name)) != 0) {
         snprintf(message, message_size, "firmware is not for %s",
                  M45_FIRMWARE_PROJECT_NAME);
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!firmware_config_epoch(candidate.version, config_epoch)) {
+    if (memchr(candidate.version, '\0', sizeof(candidate.version)) == NULL ||
+        !firmware_config_epoch(candidate.version, config_epoch)) {
         strlcpy(message, "firmware has an unsupported config version", message_size);
         return ESP_ERR_INVALID_VERSION;
     }
@@ -2927,6 +2930,9 @@ static esp_err_t ota_install_handler(httpd_req_t *req, bool install_axeos)
     if (g_setup_ap_active) {
         return send_json_error(req, "409 Conflict", "OTA is unavailable in setup mode");
     }
+    if (!install_axeos && !m45_config_hardware_identity_allowed()) {
+        return send_json_error(req, "409 Conflict", "firmware target does not match board");
+    }
     const size_t maximum_upload_size =
         install_axeos ? AXEOS_UPLOAD_MAX_SIZE : (9U * 1024U * 1024U);
     if (req->content_len <= 0 || (size_t)req->content_len > maximum_upload_size) {
@@ -3630,7 +3636,8 @@ static esp_err_t espminer_system_info_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "axeOSVersion", APP_BUILD_VERSION);
     cJSON_AddStringToObject(root, "idfVersion", esp_get_idf_version());
     cJSON_AddStringToObject(root, "boardVersion",
-                            g_state != NULL ? g_state->DEVICE_CONFIG.board_version : "602");
+                            g_state != NULL ? g_state->DEVICE_CONFIG.board_version
+                                            : M45_FIRMWARE_BOARD_VERSION);
     cJSON_AddNumberToObject(root, "maxPower",
                             g_state != NULL ? g_state->DEVICE_CONFIG.power_consumption_target
                                             : 22);

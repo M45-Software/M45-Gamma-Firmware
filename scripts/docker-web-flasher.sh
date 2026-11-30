@@ -26,7 +26,7 @@ Options:
   --build-dir DIR       ESP-IDF build directory (default: $BUILD_DIR)
   --output DIR          Web flasher output directory (default: $OUTPUT_DIR)
   --version TEXT        Firmware version for page and factory image name
-  --board-version N     Bitaxe board version for factory image naming (default: $BOARD_VERSION)
+  --board-version ID    Bitaxe hardware target (default: $BOARD_VERSION)
   -h, --help            Show this help
 EOF
 }
@@ -128,11 +128,17 @@ fi
 RUN_ARGS=(
     --rm
     --env HOME=/tmp/m45-home
+    --env SOURCE_DATE_EPOCH
     --env M45_SDKCONFIG=/tmp/m45-sdkconfig
     --volume "$REPO_DIR:$REPO_DIR"
     --workdir "$REPO_DIR"
     --user "$(id -u):$(id -g)"
 )
+
+if [[ -f "$REPO_DIR/.git" ]]; then
+    git_common_dir="$(git -C "$REPO_DIR" rev-parse --path-format=absolute --git-common-dir)"
+    RUN_ARGS+=(--volume "$git_common_dir:$git_common_dir:ro")
+fi
 
 if [[ -n "$VERSION" ]]; then
     RUN_ARGS+=(--env "M45_RELEASE_VERSION=$VERSION")
@@ -148,7 +154,7 @@ docker run "${RUN_ARGS[@]}" "$IMAGE" \
         mkdir -p "$HOME"
         git config --global --add safe.directory /opt/esp/idf >/dev/null 2>&1 || true
         git config --global --add safe.directory /opt/esp/idf/components/openthread/openthread >/dev/null 2>&1 || true
-        scripts/build.sh --build-dir "$1" --build
+        scripts/build.sh --build-dir "$1" --board-version "$4" --build
         if [[ -n "$3" ]]; then
             scripts/package-web-flasher.sh --build-dir "$1" --output "$2" --version "$3" --board-version "$4"
         else

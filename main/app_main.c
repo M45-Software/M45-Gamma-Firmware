@@ -9,6 +9,7 @@
 #include "m45_config.h"
 #include "m45_backup_pools.h"
 #include "m45_fault_log.h"
+#include "m45_firmware_identity.h"
 #include "m45_log_buffer.h"
 #include "m45_oled.h"
 #include "nvs_flash.h"
@@ -57,7 +58,7 @@ void app_main(void)
     ESP_ERROR_CHECK(m45_config_load());
 
     const DeviceConfig *profile = m45_config_board_profile();
-    const bool hardware_allowed = m45_board_profile_has_backend(profile);
+    const bool hardware_allowed = m45_board_profile_matches_build(profile);
     bool have_display_bus = false;
     if (hardware_allowed) {
         ESP_ERROR_CHECK(bitaxe_gamma602_prepare_io());
@@ -93,8 +94,8 @@ void app_main(void)
         g_state.SYSTEM_MODULE.hardware_fault = true;
         snprintf(g_state.SYSTEM_MODULE.hardware_fault_msg,
                  sizeof(g_state.SYSTEM_MODULE.hardware_fault_msg),
-                 "AxeOS board %s has no matching M45 hardware backend",
-                 m45_config_imported_board_version());
+                 "Board identity %s does not match the M45 build for %s",
+                 m45_config_imported_board_version(), M45_FIRMWARE_BOARD_VERSION);
         ESP_LOGE(TAG, "%s; ASIC startup blocked",
                  g_state.SYSTEM_MODULE.hardware_fault_msg);
         (void)m45_fault_log_record(g_state.SYSTEM_MODULE.hardware_fault_msg);

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "m45_board_profile.h"
+#include "m45_firmware_identity.h"
 
 int main(void)
 {
@@ -16,21 +17,25 @@ int main(void)
         const DeviceConfig *profile = m45_board_profile_find(upstream_boards[i]);
         assert(profile != NULL);
         assert(strcmp(profile->board_version, upstream_boards[i]) == 0);
-        assert(m45_board_profile_resolve(NULL, upstream_boards[i]) == profile);
-        assert(m45_board_profile_resolve(upstream_boards[i], NULL) == profile);
-        assert(m45_board_profile_has_backend(profile) ==
-               (strcmp(upstream_boards[i], "602") == 0));
+        assert(m45_board_profile_resolve(NULL, upstream_boards[i], true) == profile);
+        assert(m45_board_profile_resolve(upstream_boards[i], NULL, false) == profile);
+        assert(m45_board_profile_matches_build(profile) ==
+               (strcmp(upstream_boards[i], M45_FIRMWARE_BOARD_VERSION) == 0));
     }
 
     const DeviceConfig *gamma = m45_board_profile_default();
-    assert(gamma == m45_board_profile_resolve(NULL, NULL));
-    assert(gamma == m45_board_profile_resolve("602", "602"));
-    assert(m45_board_profile_resolve("602", "603") == NULL);
-    assert(m45_board_profile_resolve("1300", "602") == NULL);
-    assert(m45_board_profile_resolve("unknown", "602") == NULL);
-    assert(m45_board_profile_resolve(NULL, "") == NULL);
-    assert(m45_board_profile_resolve(NULL, "000") == NULL);
-    assert(!m45_board_profile_has_backend(NULL));
+    assert(gamma == m45_board_profile_resolve(NULL, NULL, false));
+    assert(gamma == m45_board_profile_resolve(M45_FIRMWARE_BOARD_VERSION,
+                                              M45_FIRMWARE_BOARD_VERSION, true));
+    const DeviceConfig *legacy = m45_board_profile_resolve(NULL, NULL, true);
+    assert(legacy == m45_board_profile_find("602"));
+    assert(m45_board_profile_matches_build(legacy) == (gamma == legacy));
+    assert(m45_board_profile_resolve("602", "603", false) == NULL);
+    assert(m45_board_profile_resolve("1300", "602", false) == NULL);
+    assert(m45_board_profile_resolve("unknown", "602", false) == NULL);
+    assert(m45_board_profile_resolve(NULL, "", false) == NULL);
+    assert(m45_board_profile_resolve(NULL, "000", false) == NULL);
+    assert(!m45_board_profile_matches_build(NULL));
     assert(gamma->power == M45_POWER_TPS546);
     assert(gamma->fan == M45_FAN_EMC2101);
     assert(gamma->family.asic_count == 1);

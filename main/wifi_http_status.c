@@ -1,4 +1,5 @@
 #include "wifi_http_status.h"
+#include "m45_firmware_identity.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -384,6 +385,7 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"page_token\":\"%s\","
                  "\"device_name\":\"%s\","
                  "\"version\":\"%s\","
+                 "\"firmware_board\":\"" M45_FIRMWARE_BOARD_VERSION "\","
                  "\"build_id\":\"%s\","
                  "\"build_time\":\"%s\","
                  "\"ota_supported\":%s,"
