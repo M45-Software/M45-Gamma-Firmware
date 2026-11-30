@@ -615,12 +615,20 @@ static void update_auto_clock_status(bool enabled, bool active, uint16_t target_
 
 static uint16_t auto_clock_preset_frequency(uint8_t index)
 {
+    const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    if (asic->clock_preset_count != 0) {
+        return asic->clock_presets_mhz[index];
+    }
     return AUTO_CLOCK_PRESET_MIN_MHZ +
            (uint16_t)index * AUTO_CLOCK_PRESET_STEP_MHZ;
 }
 
 static uint8_t auto_clock_preset_count(void)
 {
+    const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    if (asic->clock_preset_count != 0) {
+        return asic->clock_preset_count;
+    }
     return (uint8_t)(((AUTO_CLOCK_PRESET_MAX_MHZ - AUTO_CLOCK_PRESET_MIN_MHZ) /
                       AUTO_CLOCK_PRESET_STEP_MHZ) +
                      1);
@@ -628,6 +636,17 @@ static uint8_t auto_clock_preset_count(void)
 
 static uint8_t auto_clock_index_for_frequency(uint16_t frequency_mhz)
 {
+    const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    if (asic->clock_preset_count != 0) {
+        const uint16_t *presets = asic->clock_presets_mhz;
+        for (uint8_t i = 1; i < asic->clock_preset_count; ++i) {
+            const unsigned midpoint = ((unsigned)presets[i - 1] + presets[i] + 1) / 2;
+            if (frequency_mhz < midpoint) {
+                return i - 1;
+            }
+        }
+        return asic->clock_preset_count - 1;
+    }
     if (frequency_mhz <= AUTO_CLOCK_PRESET_MIN_MHZ) {
         return 0;
     }
@@ -645,8 +664,9 @@ static uint16_t auto_clock_base_voltage_mv(uint16_t frequency_mhz,
                                            int16_t voltage_offset_mv)
 {
     int32_t base_mv = 0;
-    if (frequency_mhz == CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ) {
-        base_mv = CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+    const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    if (asic->clock_preset_count != 0 || frequency_mhz == m45_config_stock_frequency_mhz()) {
+        base_mv = m45_config_stock_voltage_mv();
     } else {
         base_mv = (int32_t)lroundf((1150.0f + (0.35f * ((float)frequency_mhz - 850.0f))) /
                                    5.0f) *

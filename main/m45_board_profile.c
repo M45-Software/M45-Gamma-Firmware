@@ -6,13 +6,20 @@
 #include "m45_firmware_identity.h"
 
 /* Adapted from bitaxeorg/ESP-Miner v2.15.4, main/device_config.h (GPL-3.0). */
-static const AsicConfig ASIC_MAX = {M45_ASIC_BM1397, "BM1397", 425, 1400, 256, 168, 672, 20};
-static const AsicConfig ASIC_ULTRA = {M45_ASIC_BM1366, "BM1366", 485, 1200, 256, 112, 894, 2000};
-static const AsicConfig ASIC_SUPRA = {M45_ASIC_BM1368, "BM1368", 490, 1166, 256, 80, 1276, 500};
-static const AsicConfig ASIC_GAMMA = {M45_ASIC_BM1370, "BM1370", 525, 1150, 256, 128, 2040, 500};
-static const AsicConfig ASIC_GAMMA_DUO = {M45_ASIC_BM1370, "BM1370", 400, 1150, 256, 128, 2040, 500};
-static const AsicConfig ASIC_GAMMA_HEX = {M45_ASIC_BM1370, "BM1370", 690, 1200, 256, 128, 2040, 500};
-static const AsicConfig ASIC_NAJA_DUO = {M45_ASIC_BM1373, "BM1372/BM1373", 327, 1000, 256, 128, 6725, 500};
+static const uint16_t gamma_duo_presets_mhz[] = {350, 375, 380, 400, 410};
+#define GAMMA_DUO_PRESET_COUNT (sizeof(gamma_duo_presets_mhz) / sizeof(gamma_duo_presets_mhz[0]))
+_Static_assert(GAMMA_DUO_PRESET_COUNT <= M45_ASIC_CLOCK_PRESET_MAX, "clock preset capacity");
+
+static const AsicConfig ASIC_MAX = {M45_ASIC_BM1397, "BM1397", 425, 1400, 256, 168, 672, 20, NULL, 0};
+static const AsicConfig ASIC_ULTRA = {M45_ASIC_BM1366, "BM1366", 485, 1200, 256, 112, 894, 2000, NULL, 0};
+static const AsicConfig ASIC_SUPRA = {M45_ASIC_BM1368, "BM1368", 490, 1166, 256, 80, 1276, 500, NULL, 0};
+static const AsicConfig ASIC_GAMMA = {M45_ASIC_BM1370, "BM1370", 525, 1150, 256, 128, 2040, 500, NULL, 0};
+static const AsicConfig ASIC_GAMMA_DUO = {
+    M45_ASIC_BM1370, "BM1370", 400, 1150, 256, 128, 2040, 500,
+    gamma_duo_presets_mhz, GAMMA_DUO_PRESET_COUNT
+};
+static const AsicConfig ASIC_GAMMA_HEX = {M45_ASIC_BM1370, "BM1370", 690, 1200, 256, 128, 2040, 500, NULL, 0};
+static const AsicConfig ASIC_NAJA_DUO = {M45_ASIC_BM1373, "BM1372/BM1373", 327, 1000, 256, 128, 6725, 500, NULL, 0};
 
 static const FamilyConfig FAMILY_MAX = {"Max", ASIC_MAX, 1, 1, 5};
 static const FamilyConfig FAMILY_ULTRA = {"Ultra", ASIC_ULTRA, 1, 1, 5};

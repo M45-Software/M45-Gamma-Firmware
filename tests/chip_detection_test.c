@@ -13,7 +13,8 @@
 // Compile the real parser; only UART, time, and CRC-device responses are faked.
 #include "../main/bitmain_asic.c"
 
-enum response_mode { BAD_PREAMBLE, BAD_ID, BAD_CRC, NOISE_THEN_CHIP, VALID, SILENT };
+enum response_mode { BAD_PREAMBLE, BAD_ID, BAD_CRC, NOISE_THEN_CHIP, VALID, TWO_CHIPS, SILENT,
+                     FIRST_CHIP_ONLY, DELAYED_SECOND_CHIP };
 static enum response_mode mode;
 static unsigned reads, queries, first_events, recovered_events;
 static int64_t now_us, start_us;
@@ -38,7 +39,9 @@ int16_t SERIAL_rx(uint8_t *buffer, uint16_t size, uint16_t timeout_ms)
     assert(timeout_ms <= 1000);
     assert(timeout_ms <= (5000000 - (now_us - start_us) + 999) / 1000);
     assert(++reads <= 16); // Old malformed-packet loop would never finish.
-    if (mode == SILENT) {
+    if (mode == SILENT || (mode == FIRST_CHIP_ONLY && reads > 1) ||
+        (mode == TWO_CHIPS && reads > 2) ||
+        (mode == DELAYED_SECOND_CHIP && (reads == 2 || reads > 3))) {
         now_us += (int64_t)timeout_ms * 1000;
         return 0;
     }
@@ -76,14 +79,26 @@ int main(void)
     assert(detect(1, 11) == 1);
     assert(reads == 3 && queries == 3 && now_us - start_us == 950000);
     assert(first_events == 1 && recovered_events == 1);
-    reset(VALID);
+    reset(TWO_CHIPS);
     assert(detect(2, 11) == 2);
-    assert(reads == 2 && queries == 1 && first_events == 0);
+    assert(reads == 3 && queries == 1 && first_events == 0);
+    reset(VALID);
+    assert(detect(2, 11) == 0);
+    assert(reads == 3 && queries == 1);
+    reset(FIRST_CHIP_ONLY);
+    assert(detect(2, 11) == 0);
+    assert(reads > 2 && queries == 1 && now_us - start_us == 5000000);
+    assert(first_events == 1 && recovered_events == 0);
+    reset(DELAYED_SECOND_CHIP);
+    assert(detect(2, 11) == 2);
+    assert(reads == 4 && queries == 1);
+    assert(first_events == 1 && recovered_events == 1);
     reset(SILENT);
     assert(detect(1, 11) == 0);
     assert(reads == 5 && queries == 5 && now_us - start_us == 5000000);
     assert(first_events == 1 && recovered_events == 0);
     reset(VALID);
+    assert(detect(0, 11) == 0);
     assert(detect(1, 0) == 0);
     assert(detect(1, 17) == 0);
     assert(reads == 0);

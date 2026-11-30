@@ -8,7 +8,8 @@ const fmt=v=>Number.isFinite(Number(v))?Number(v).toLocaleString():'--';
 const txt=(id,v)=>{const el=$(id);if(el)el.textContent=v==null||v===''?'--':v};
 const asicName=s=>s.asic_chips===1?s.asic_model:`${s.asic_chips} ${s.asic_model}`;
 const PASSWORD_MASK='........';
-const STOCK_FREQUENCY=525,STOCK_VOLTAGE=1150,MAX_FREQUENCY=1500;
+const MAX_FREQUENCY=1500;
+let stockFrequency=525,stockVoltage=1150,clockPresets=[],clockProfileLoaded=false;
 const AUTO_CLOCK_MAX_WATTS_DEFAULT=40,AUTO_CLOCK_MAX_WATTS_MIN=1,AUTO_CLOCK_MAX_WATTS_MAX=100;
 const LIMIT_DEFAULTS={inputMin:4800,inputExpectedMin:4950,inputExpectedMax:5400,inputMax:5500,
 asicMin:700,asicMax:1400,asicTempExpected:65,asicTempMax:69,tpsTempExpected:90,tpsTempMax:110,
@@ -438,10 +439,11 @@ function syncClockModePanels(){const on=$('cfg-overclock-enabled').checked,auto=
 ['oc-preset-card','oc-manual-card'].forEach(id=>$(id).classList.toggle('hidden',auto));
 $('oc-auto-clock-offset-field').classList.toggle('hidden',!auto);
 $('oc-auto-clock-voltage-offset').disabled=!on}
-function syncOverclockEnabled(){const on=$('cfg-overclock-enabled').checked;
+function syncOverclockEnabled(){const enabled=$('cfg-overclock-enabled'),on=enabled.checked;
+enabled.disabled=!clockProfileLoaded;
 ['oc-temp-compensation','oc-auto-clock-enabled','oc-auto-clock-target','oc-auto-clock-max-watts-enabled','oc-auto-clock-max-watts','oc-auto-clock-voltage-offset'].forEach(id=>$(id).disabled=!on);
 syncTempCompensationNote();syncClockModePanels();syncOverclockWarning();syncAutoClockSetting()}
-function setStockOverclock(){setVal('cfg-frequency',STOCK_FREQUENCY);setVal('cfg-voltage',STOCK_VOLTAGE);
+function setStockOverclock(){setVal('cfg-frequency',stockFrequency);setVal('cfg-voltage',stockVoltage);
 setVoltageOffset(0);syncPreset()}
 function setDefaultOverclockPanel(){setStockOverclock();$('oc-temp-compensation').checked=true;
 $('oc-auto-clock-enabled').checked=false;setVal('oc-auto-clock-target',62);
@@ -457,10 +459,43 @@ $('oc-safety-panel').classList.toggle('oc-safety-active',active);$('oc-safety-cl
 $('oc-safety-state').className=`pill ${active?'warn':'ok'}`;$('oc-safety-state').textContent=active?'CHECK':'OK'}
 function clamp(v,min,max){return Math.max(min,Math.min(max,v))}
 function autoClockMaxWatts(){return clamp(Number(val('oc-auto-clock-max-watts'))||AUTO_CLOCK_MAX_WATTS_DEFAULT,AUTO_CLOCK_MAX_WATTS_MIN,AUTO_CLOCK_MAX_WATTS_MAX)}
-function presetVoltage(f){return clamp(Math.round((1150+.35*(f-850))/5)*5,500,1370)}
+function presetVoltage(f){return clockPresets.length?stockVoltage:clamp(Math.round((1150+.35*(f-850))/5)*5,500,1370)}
 function presetClass(f){return f>975?'hot':f>800?'warn':''}
-function buildPresets(){const s=$('oc-preset');for(let f=50;f<=MAX_FREQUENCY;f+=25){if(f===STOCK_FREQUENCY)continue;const v=presetVoltage(f),o=document.createElement('option');
-o.value=`${f},${v}`;o.textContent=`${f} MHz / ${v} mV`;const c=presetClass(f);if(c)o.className=c;s.appendChild(o)}}
+function buildPresets(){
+  const select=$('oc-preset'), frequencies=clockPresets.length
+    ? clockPresets : Array.from({length:MAX_FREQUENCY/25-1},(_,i)=>50+25*i);
+  const stock=document.createElement('option'), custom=document.createElement('option');
+  stock.value=`${stockFrequency},${stockVoltage}`;
+  stock.textContent=`${stockFrequency} MHz / ${stockVoltage} mV (STOCK)`;
+  stock.className='stock';
+  custom.value='custom';custom.textContent='Custom';
+  select.replaceChildren(stock,custom);
+  for(const frequency of frequencies){
+    if(frequency===stockFrequency)continue;
+    const voltage=presetVoltage(frequency), option=document.createElement('option');
+    option.value=`${frequency},${voltage}`;
+    option.textContent=`${frequency} MHz / ${voltage} mV`;
+    option.className=presetClass(frequency);
+    select.appendChild(option);
+  }
+}
+function updateClockProfile(status){
+  if(clockProfileLoaded)return;
+  stockFrequency=Number(status.stock_frequency_mhz)||stockFrequency;
+  stockVoltage=Number(status.stock_voltage_mv)||stockVoltage;
+  if(Array.isArray(status.clock_presets_mhz)){
+    clockPresets=status.clock_presets_mhz.filter(f=>Number.isInteger(f)&&f>0&&f<=MAX_FREQUENCY);
+  }
+  clockProfileLoaded=true;
+  buildPresets();
+  syncPreset();
+  syncOverclockEnabled();
+  if(clockPresets.length){
+    txt('oc-preset-formula',`Presets start at ${stockVoltage} mV plus the voltage offset.`);
+    txt('oc-preset-warning',`Auto Clock uses the board presets up to ${clockPresets.at(-1)} MHz.`);
+    txt('calibration-clock',`${stockFrequency} MHz / ${CAL_TARGET_TEMP_C} C`);
+  }
+}
 function presetParts(){const v=val('oc-preset');return v==='custom'?null:v.split(',').map(Number)}
 function voltageOffset(){return clamp(Number(val(autoClockRequested()?'oc-auto-clock-voltage-offset':'oc-voltage-offset'))||0,-500,300)}
 function setVoltageOffset(v){const off=clamp(Number(v)||0,-500,300);
@@ -474,7 +509,7 @@ const opt=[...$('oc-preset').options].find(o=>{if(o.value==='custom')return fals
 $('oc-preset').value=opt?opt.value:'custom'}
 let pendingRiskStatus=null;
 function overclockRisk(){const f=Number(val('cfg-frequency')),v=Number(val('cfg-voltage'));
-return{freq:f,volt:v,freqBad:Number.isFinite(f)&&f>MAX_FREQUENCY,voltBad:false}}
+return{freq:f,volt:v,freqBad:Number.isFinite(f)&&f>(clockPresets.at(-1)??MAX_FREQUENCY),voltBad:false}}
 function showRiskModal(statusId){const r=overclockRisk();pendingRiskStatus=statusId;
 $('risk-list').innerHTML=`<div class='risk-row ${r.freqBad?'bad':''}'><span>Clock</span><strong>${n(r.freq,0)} MHz</strong></div>`+
 `<div class='risk-row ${r.voltBad?'bad':''}'><span>Voltage</span><strong>${n(r.volt,0)} mV</strong></div>`;
@@ -917,10 +952,10 @@ setStatus('oc-asic-power-status','ASIC restarted','ok',true);setStatus('overcloc
 catch(e){setStatus('oc-asic-power-status',`restart failed: ${e.message||e}`,'err');
 setStatus('overclock-status',`ASIC restart failed: ${e.message||e}`,'err')}
 finally{asicRestartBusy=false;refresh()}}
-function calibrationTune(v){return{overclock_enabled:true,auto_clock_enabled:false,frequency_mhz:600,voltage_mv:v,fan_override_enabled:false,
+function calibrationTune(v){return{overclock_enabled:true,auto_clock_enabled:false,frequency_mhz:clockPresets.length?stockFrequency:600,voltage_mv:v,fan_override_enabled:false,
 fan_override_percent:100,fan_target_override_enabled:true,fan_target_temp_c:CAL_TARGET_TEMP_C}}
 function setCalibrationFields(v){applyTuneFields(calibrationTune(v));setVoltageOffset(0);$('oc-preset').value='custom'}
-function setCalibrationResult(v,measured){calibrationOffsetMv=clamp(v-1110,-500,300);setVoltageOffset(calibrationOffsetMv);$('save-calibration').disabled=false}
+function setCalibrationResult(v){calibrationOffsetMv=clamp(v-(clockPresets.length?stockVoltage:1110),-500,300);setVoltageOffset(calibrationOffsetMv);$('save-calibration').disabled=false}
 function updateCalibrationButton(s){const btn=$('calibrate-base');if(calibrationActive){btn.disabled=false;btn.textContent='Stop Calibration';btn.title='Stop calibration';return}
 const accepted=num(s&&s.shares_accepted);if(!Number.isFinite(accepted)||accepted<CAL_MIN_ACCEPTED_SHARES){
 btn.disabled=true;btn.textContent='Waiting for shares';btn.title=`Accepted shares ${Number.isFinite(accepted)?fmt(accepted):'--'}/${CAL_MIN_ACCEPTED_SHARES}`}
@@ -951,28 +986,31 @@ async function calibrateBase(){if(calibrationActive){calibrationAbort=true;setSt
 calibrationActive=true;calibrationAbort=false;clearCalibrationTelemetry();const btn=$('calibrate-base'),original=tuneBody(),originalOffset=voltageOffset();
 $('save-calibration').disabled=true;btn.textContent='Stop Calibration';
 try{const now=await statusJson();if(!now.asic_ready||!now.stratum_connected)throw new Error('ASIC and Stratum must be online');
+updateClockProfile(now);
 const accepted=num(now.shares_accepted);if(!Number.isFinite(accepted)||accepted<CAL_MIN_ACCEPTED_SHARES)
 throw new Error(`waiting for accepted shares (${Number.isFinite(accepted)?fmt(accepted):'--'}/${CAL_MIN_ACCEPTED_SHARES})`);
-setCalibrationFields(CAL_START_MV);setStatus('calibration-status',`600 MHz / ${CAL_START_MV} mV: waiting for target temp...`);await runtimeTune(calibrationTune(CAL_START_MV));
-const base=await collectCalibrationSample(CAL_BASE_TIMEOUT_MS,CAL_BASE_SAMPLE_MS,`600 MHz / ${CAL_START_MV} mV baseline`);
+const startMv=clockPresets.length?stockVoltage:CAL_START_MV;
+const initial=calibrationTune(startMv),baseline=`${initial.frequency_mhz} MHz / ${startMv} mV`;
+setCalibrationFields(startMv);setStatus('calibration-status',`${baseline}: waiting for target temp...`);await runtimeTune(initial);
+const base=await collectCalibrationSample(CAL_BASE_TIMEOUT_MS,CAL_BASE_SAMPLE_MS,`${baseline} baseline`);
 if(base.valid<1||base.effectiveRate<=0)throw new Error('no valid nonce output during baseline');
 if(base.errors>0)throw new Error('baseline has invalid ASIC results');
-let lastGood=CAL_START_MV,lastGoodSample=base,trendStart=null,badRunStart=null,badStreak=0;
-for(let v=CAL_START_MV-CAL_DOWN_STEP_MV;v>=CAL_MIN_MV;v-=CAL_DOWN_STEP_MV){if(calibrationAbort)throw new Error('calibration stopped');
+let lastGood=startMv,lastGoodSample=base,trendStart=null,badRunStart=null,badStreak=0;
+for(let v=startMv-CAL_DOWN_STEP_MV;v>=CAL_MIN_MV;v-=CAL_DOWN_STEP_MV){if(calibrationAbort)throw new Error('calibration stopped');
 setCalibrationFields(v);setStatus('calibration-status',`testing ${v} mV...`);await runtimeTune(calibrationTune(v));
 const s=await collectCalibrationSample(CAL_STEP_TIMEOUT_MS,CAL_STEP_SAMPLE_MS,`testing ${v} mV`),issue=calibrationTrendIssue(s,lastGoodSample),bad=issue!=='';
 const nextBadStreak=bad?badStreak+1:0;
 setStatus('calibration-status',`testing ${v} mV: ${bad?`${issue} ${nextBadStreak}/${CAL_TREND_STEPS}`:'ok'} (${calibrationSampleSummary(s)})`,bad?'warn':'');
 if(bad){if(badRunStart==null)badRunStart=v;badStreak=nextBadStreak;if(badStreak>=CAL_TREND_STEPS){trendStart=badRunStart;break}}
 else{badRunStart=null;badStreak=0;lastGood=v;lastGoodSample=s}}
-let result=lastGood;if(trendStart!=null){for(let v=Math.min(CAL_START_MV,trendStart+CAL_UP_STEP_MV);v<=CAL_START_MV;v+=CAL_UP_STEP_MV){
+let result=lastGood;if(trendStart!=null){for(let v=Math.min(startMv,trendStart+CAL_UP_STEP_MV);v<=startMv;v+=CAL_UP_STEP_MV){
 if(calibrationAbort)throw new Error('calibration stopped');setCalibrationFields(v);
 setStatus('calibration-status',`recovering at ${v} mV...`);await runtimeTune(calibrationTune(v));
 const s=await collectCalibrationSample(CAL_STEP_TIMEOUT_MS,CAL_STEP_SAMPLE_MS,`recovering at ${v} mV`),issue=calibrationTrendIssue(s,lastGoodSample);
 setStatus('calibration-status',`recovering ${v} mV: ${issue||'ok'} (${calibrationSampleSummary(s)})`,issue?'warn':'');if(!issue){result=v;break}}}
 const safeResult=Math.min(1370,result+CAL_SAFETY_MV);setCalibrationFields(safeResult);await runtimeTune(calibrationTune(safeResult));
 try{setCalibrationTelemetry(await statusJson())}catch(_){}
-setCalibrationResult(safeResult,result);await runtimeTune(original);applyTuneFields(original);setVoltageOffset(calibrationOffsetMv);syncPreset();const off=calibrationOffsetMv;
+setCalibrationResult(safeResult);await runtimeTune(original);applyTuneFields(original);setVoltageOffset(calibrationOffsetMv);syncPreset();const off=calibrationOffsetMv;
 const resultReason=trendStart==null?`reached ${CAL_MIN_MV} mV floor cleanly`:'performance recovered';setStatus('calibration-status',
 `OC voltage ${safeResult} mV (${off>=0?'+':''}${off} mV offset, +10 mV safety); ${resultReason}; restored previous tune; Save Calibration to keep`,'ok');
 const live=$('cal-live-state');live.className='pill ok';live.textContent='DONE';setStatus('overclock-status','Calibration complete; restored previous tune','ok',true);}
@@ -1082,7 +1120,7 @@ const multiPool=!!s.multi_pool_enabled;
 const device=s.device_name||'M45-Firmware';const title=`${device}: ${s.model||s.asic_model||'--'}`;txt('toolbar-title',title);document.title=title;
 txt('firmware-version',s.version||'unknown');
 txt('build-id',s.build_id||'unknown');txt('build-time',s.build_time||'unknown');
-updateVersionFromStatus(s);
+updateVersionFromStatus(s);updateClockProfile(s);
 txt('tps-model',s.tps546_model||'--');
 const asicOn=s.booting===true||s.asic_power_enabled!==false;
 txt('asic-model',s.asic_ready?asicName(s):s.booting?'Booting':asicOn?'Not ready':'Off');$('asic-model').className=s.asic_ready?'summary-value':'summary-value muted';

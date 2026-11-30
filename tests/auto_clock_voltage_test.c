@@ -5,6 +5,7 @@
 #include <string.h>
 #include "m45_config.h"
 #include "m45_auto_clock_voltage.h"
+#include "m45_firmware_identity.h"
 #include "tps546.h"
 #define CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ 525
 #define CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV 1150
@@ -106,8 +107,36 @@ static void guard_tests(void) {
         assert(!r.valid && r.limited && !r.backoff);
     }
 }
+static void duo_tests(void)
+{
+    const m45_config_t stock = {0};
+    assert(m45_config_effective_asic_frequency_mhz(&stock) == 400);
+    assert(m45_config_effective_asic_voltage_mv(&stock) == 1150);
+    assert(auto_clock_preset_count() == 5);
+    assert(auto_clock_preset_frequency(auto_clock_index_for_frequency(380)) == 380);
+    assert(auto_clock_preset_frequency(auto_clock_index_for_frequency(1000)) == 410);
+    assert(auto_clock_base_voltage_mv(350, 0) == 1150);
+    assert(auto_clock_base_voltage_mv(410, -10) == 1140);
+
+    reset(400, 1150);
+    for (unsigned t = 100; t <= 40100; t += 5000) {
+        step(t, 55);
+        assert(state.POWER_MANAGEMENT_MODULE.actual_frequency <= 410);
+    }
+    assert(calls > 0 && state.POWER_MANAGEMENT_MODULE.actual_frequency == 410);
+    raw.read_vin = 4.99f;
+    step(40200, 55);
+    assert(g_auto_clock_status.input_voltage_limited);
+    assert(state.POWER_MANAGEMENT_MODULE.actual_frequency < 410);
+}
+
 int main(void) {
     guard_tests();
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, "650") == 0) {
+        duo_tests();
+        puts("Gamma Duo stock clock and board-specific Auto Clock tests passed");
+        return 0;
+    }
     reset(850, 1150);
     for (unsigned t = 100; t <= 10100; t += 5000) step(t, 55);
     assert(calls > 0 && state.POWER_MANAGEMENT_MODULE.actual_frequency > 850);

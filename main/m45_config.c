@@ -1,5 +1,6 @@
 #include "m45_config.h"
 #include "m45_backup_pools.h"
+#include "m45_firmware_identity.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -68,6 +69,30 @@ static char g_axeos_board_version[sizeof(g_imported_board_version)];
 static bool g_axeos_board_identity_present;
 
 static void sanitize_config(m45_config_t *config);
+
+uint16_t m45_config_stock_frequency_mhz(void)
+{
+#ifdef CONFIG_M45_BITAXE_ASIC_FREQUENCY_OVERRIDE
+    return CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
+#else
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, M45_LEGACY_BOARD_VERSION) == 0) {
+        return CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
+    }
+    return m45_board_profile_default()->family.asic.stock_frequency_mhz;
+#endif
+}
+
+uint16_t m45_config_stock_voltage_mv(void)
+{
+#ifdef CONFIG_M45_BITAXE_ASIC_VOLTAGE_OVERRIDE
+    return CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+#else
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, M45_LEGACY_BOARD_VERSION) == 0) {
+        return CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+    }
+    return m45_board_profile_default()->family.asic.stock_voltage_mv;
+#endif
+}
 
 static void config_store_runtime(const m45_config_t *config)
 {
@@ -241,8 +266,8 @@ static void set_defaults(m45_config_t *config)
     config->auto_clock_target_temp_c = M45_AUTO_CLOCK_TARGET_DEFAULT_C;
     config->auto_clock_max_watts_enabled = true;
     config->auto_clock_max_watts = M45_AUTO_CLOCK_MAX_WATTS_DEFAULT;
-    config->asic_frequency_mhz = CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
-    config->asic_voltage_mv = CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+    config->asic_frequency_mhz = m45_config_stock_frequency_mhz();
+    config->asic_voltage_mv = m45_config_stock_voltage_mv();
     config->overclock_voltage_offset_mv = 0;
     config->asic_voltage_temp_compensation_enabled = true;
     config->fan_override_enabled = false;
@@ -522,8 +547,8 @@ void m45_config_apply_auto_clock_policy(m45_config_t *config)
         config->auto_clock_target_temp_c = M45_AUTO_CLOCK_TARGET_DEFAULT_C;
         config->auto_clock_max_watts_enabled = true;
         config->auto_clock_max_watts = M45_AUTO_CLOCK_MAX_WATTS_DEFAULT;
-        config->asic_frequency_mhz = CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
-        config->asic_voltage_mv = CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+        config->asic_frequency_mhz = m45_config_stock_frequency_mhz();
+        config->asic_voltage_mv = m45_config_stock_voltage_mv();
         config->overclock_voltage_offset_mv = 0;
         config->asic_voltage_temp_compensation_enabled = true;
         config->safety_limits_unrestricted = false;
@@ -537,8 +562,8 @@ void m45_config_apply_auto_clock_policy(m45_config_t *config)
     }
 
     /* Auto clock owns clock/voltage at runtime; persisted presets stay stock. */
-    config->asic_frequency_mhz = CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
-    config->asic_voltage_mv = CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+    config->asic_frequency_mhz = m45_config_stock_frequency_mhz();
+    config->asic_voltage_mv = m45_config_stock_voltage_mv();
 
     if (!config->fan_override_enabled) {
         config->fan_override_enabled = true;
@@ -615,11 +640,11 @@ static void sanitize_config(m45_config_t *config)
     config->backup_pool_ip[M45_POOL_IP_MAX] = '\0';
     if (config->asic_frequency_mhz < M45_ASIC_FREQUENCY_MIN_MHZ ||
         config->asic_frequency_mhz > M45_ASIC_FREQUENCY_MAX_MHZ) {
-        config->asic_frequency_mhz = CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
+        config->asic_frequency_mhz = m45_config_stock_frequency_mhz();
     }
     if (config->asic_voltage_mv < M45_ASIC_VOLTAGE_MIN_MV ||
         config->asic_voltage_mv > M45_ASIC_VOLTAGE_MAX_MV) {
-        config->asic_voltage_mv = CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+        config->asic_voltage_mv = m45_config_stock_voltage_mv();
     }
     if (config->overclock_voltage_offset_mv < M45_OC_VOLTAGE_OFFSET_MIN_MV ||
         config->overclock_voltage_offset_mv > M45_OC_VOLTAGE_OFFSET_MAX_MV) {
@@ -1451,14 +1476,14 @@ uint16_t m45_config_effective_asic_frequency_mhz(const m45_config_t *config)
 {
     const m45_config_t *active = config != NULL ? config : m45_config_get();
     return active->overclock_enabled ? active->asic_frequency_mhz
-                                     : CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ;
+                                     : m45_config_stock_frequency_mhz();
 }
 
 uint16_t m45_config_effective_asic_voltage_mv(const m45_config_t *config)
 {
     const m45_config_t *active = config != NULL ? config : m45_config_get();
     return active->overclock_enabled ? active->asic_voltage_mv
-                                     : CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
+                                     : m45_config_stock_voltage_mv();
 }
 
 int16_t m45_config_asic_voltage_temp_compensation_mv(const m45_config_t *config,

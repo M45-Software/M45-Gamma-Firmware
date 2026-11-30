@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define M45_ASIC_CLOCK_PRESET_MAX 16
+
 typedef enum {
     M45_ASIC_BM1397,
     M45_ASIC_BM1366,
@@ -36,6 +38,8 @@ typedef struct {
     uint16_t core_count;
     uint16_t small_core_count;
     uint16_t default_asic_timeout;
+    const uint16_t *clock_presets_mhz;
+    uint8_t clock_preset_count;
 } AsicConfig;
 
 typedef struct {

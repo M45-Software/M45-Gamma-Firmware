@@ -179,24 +179,28 @@ while [[ $# -gt 0 ]]; do
             need_value "$1" "${2-}"
             is_uint "$2" || die "--freq must be an integer"
             add_update CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ int "$2"
+            add_update CONFIG_M45_BITAXE_ASIC_FREQUENCY_OVERRIDE bool y
             shift 2
             ;;
         --freq=*|--frequency=*)
             value="${1#*=}"
             is_uint "$value" || die "--freq must be an integer"
             add_update CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ int "$value"
+            add_update CONFIG_M45_BITAXE_ASIC_FREQUENCY_OVERRIDE bool y
             shift
             ;;
         --voltage)
             need_value "$1" "${2-}"
             is_uint "$2" || die "--voltage must be an integer"
             add_update CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV int "$2"
+            add_update CONFIG_M45_BITAXE_ASIC_VOLTAGE_OVERRIDE bool y
             shift 2
             ;;
         --voltage=*)
             value="${1#*=}"
             is_uint "$value" || die "--voltage must be an integer"
             add_update CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV int "$value"
+            add_update CONFIG_M45_BITAXE_ASIC_VOLTAGE_OVERRIDE bool y
             shift
             ;;
         --oled-width)

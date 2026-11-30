@@ -18,6 +18,8 @@ Hardware/protocol details used from this upstream project:
   frequency register programming, nonce-space/hash-counting setup, job packet
   layout, ASIC result decoding, register reads, and version-rolling result
   handling.
+- Gamma Duo clock presets, multi-chip BM1370 core-register initialization, and
+  addressed hashrate counter reads from ESP-Miner v2.15.4.
 
 Local firmware behavior, Stratum protocol handling, Bitcoin job construction,
 hashing utilities, app state, TPS546 PMBus control, OLED, Wi-Fi, HTTP, and

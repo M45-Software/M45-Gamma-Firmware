@@ -38,9 +38,15 @@ int main(void)
     assert(!m45_board_profile_matches_build(NULL));
     assert(gamma->power == M45_POWER_TPS546);
     assert(gamma->fan == M45_FAN_EMC2101);
-    assert(gamma->family.asic_count == 1);
-    assert(gamma->family.asic.stock_frequency_mhz == 525);
+    const bool duo = strcmp(gamma->board_version, "650") == 0;
+    assert(gamma->family.asic_count == (duo ? 2 : 1));
+    assert(gamma->family.asic.stock_frequency_mhz == (duo ? 400 : 525));
     assert(gamma->family.asic.stock_voltage_mv == 1150);
+    if (duo) {
+        assert(gamma->family.asic.clock_preset_count == 5);
+        assert(gamma->family.asic.clock_presets_mhz[0] == 350);
+        assert(gamma->family.asic.clock_presets_mhz[4] == 410);
+    }
 
     const DeviceConfig *legacy_ultra = m45_board_profile_find("204");
     assert(legacy_ultra->plug_sense && !legacy_ultra->asic_enable);

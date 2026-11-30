@@ -29,7 +29,8 @@ helpers += status[:status.index('{')] + '''{
     g_auto_clock_status.input_voltage_limited = input_voltage_limited;
     snprintf(g_auto_clock_status.hold_reason, sizeof(g_auto_clock_status.hold_reason), "%s", hold_reason);
 }\n'''
-for name in ['m45_config_effective_asic_frequency_mhz', 'm45_config_effective_asic_voltage_mv',
+for name in ['m45_config_stock_frequency_mhz', 'm45_config_stock_voltage_mv',
+             'm45_config_effective_asic_frequency_mhz', 'm45_config_effective_asic_voltage_mv',
              'm45_config_asic_voltage_temp_compensation_mv', 'm45_config_effective_asic_voltage_mv_for_temp',
              'm45_config_effective_auto_clock_target_temp_c', 'm45_config_effective_auto_clock_max_watts']:
     helpers += function(cfg, name)
@@ -41,8 +42,10 @@ for name in ['auto_clock_preset_frequency', 'auto_clock_preset_count', 'auto_clo
 with tempfile.TemporaryDirectory(prefix='m45-auto-clock-') as directory:
     out = pathlib.Path(directory)
     (out / 'test.c').write_text(code.replace('/* CONTROLLER_UNDER_TEST */', helpers))
-    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
-                    '-fsanitize=address,undefined', '-g', '-I' + str(ROOT / 'tests/diagnostic_stubs'),
-                    '-I' + str(ROOT / 'main'), str(out / 'test.c'),
-                    str(ROOT / 'main/m45_auto_clock_voltage.c'), '-lm', '-o', str(out / 'test')], check=True)
-    subprocess.run([str(out / 'test')], check=True)
+    for board in ('602', '650'):
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+                        '-fsanitize=address,undefined', '-g', '-I' + str(ROOT / 'tests/diagnostic_stubs'),
+                        '-I' + str(ROOT / 'main'), f'-DM45_FIRMWARE_BOARD_VERSION="{board}"',
+                        str(out / 'test.c'), str(ROOT / 'main/m45_board_profile.c'),
+                        str(ROOT / 'main/m45_auto_clock_voltage.c'), '-lm', '-o', str(out / 'test')], check=True)
+        subprocess.run([str(out / 'test')], check=True)

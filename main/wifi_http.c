@@ -4,6 +4,7 @@
 #include "wifi_swarm.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3511,12 +3512,9 @@ static void espminer_add_hashrate_monitor(cJSON *root,
             if (asic_json == NULL) {
                 continue;
             }
-            cJSON_AddNumberToObject(asic_json, "total",
-                                    asic < snapshot->stats.domain_asic_count
-                                        ? snapshot->stats.domain_hashrate_ghs
-                                        : snapshot->stats.measured_hashrate_ghs);
             cJSON_AddNumberToObject(asic_json, "errorCount",
-                                    snapshot->stats.nonce_errors);
+                                    asic_count == 1 ? snapshot->stats.nonce_errors : 0);
+            double total_ghs = 0.0;
             cJSON *domains = cJSON_CreateArray();
             if (domains != NULL) {
                 for (uint8_t domain = 0; domain < domain_count &&
@@ -3528,9 +3526,19 @@ static void espminer_add_hashrate_monitor(cJSON *root,
                             ? snapshot->stats.domain_hashrates_ghs[asic][domain]
                             : 0.0;
                     cJSON_AddItemToArray(domains, cJSON_CreateNumber(value));
+                    total_ghs += value;
                 }
                 cJSON_AddItemToObject(asic_json, "domains", domains);
             }
+            if (asic_count == 1) {
+                total_ghs = snapshot->stats.domain_asic_count > 0
+                                ? snapshot->stats.domain_hashrate_ghs
+                                : snapshot->stats.measured_hashrate_ghs;
+            }
+            if (!isfinite(total_ghs) || total_ghs < 0.0 || total_ghs > HASHRATE_SANITY_MAX_GHS) {
+                total_ghs = 0.0;
+            }
+            cJSON_AddNumberToObject(asic_json, "total", total_ghs);
             cJSON_AddItemToArray(asics, asic_json);
         }
     }
@@ -3648,7 +3656,8 @@ static esp_err_t espminer_system_info_handler(httpd_req_t *req)
     cJSON_AddStringToObject(
         root, "ASICModel",
         g_state != NULL ? g_state->DEVICE_CONFIG.family.asic.name : "BM1370");
-    cJSON_AddStringToObject(root, "deviceModel", "Gamma");
+    cJSON_AddStringToObject(root, "deviceModel",
+                            g_state != NULL ? g_state->DEVICE_CONFIG.family.name : "Gamma");
     cJSON_AddStringToObject(root, "swarmColor", "blue");
     cJSON_AddNumberToObject(root, "isPSRAMAvailable",
                             heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 0 ? 1 : 0);
@@ -3762,11 +3771,16 @@ static esp_err_t espminer_system_asic_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "asicCount",
                             g_state != NULL ? g_state->DEVICE_CONFIG.family.asic_count : 1);
     cJSON_AddNumberToObject(root, "hashDomains", STRATUM_HASH_DOMAIN_COUNT);
-    cJSON_AddNumberToObject(root, "defaultFrequency", 525);
-    espminer_add_number_options(root, "frequencyOptions", frequency_options,
-                                sizeof(frequency_options) /
-                                    sizeof(frequency_options[0]));
-    cJSON_AddNumberToObject(root, "defaultVoltage", 1150);
+    const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    cJSON_AddNumberToObject(root, "defaultFrequency", m45_config_stock_frequency_mhz());
+    if (asic->clock_preset_count != 0) {
+        espminer_add_number_options(root, "frequencyOptions", asic->clock_presets_mhz,
+                                    asic->clock_preset_count);
+    } else {
+        espminer_add_number_options(root, "frequencyOptions", frequency_options,
+                                    sizeof(frequency_options) / sizeof(frequency_options[0]));
+    }
+    cJSON_AddNumberToObject(root, "defaultVoltage", m45_config_stock_voltage_mv());
     espminer_add_number_options(root, "voltageOptions", voltage_options,
                                 sizeof(voltage_options) / sizeof(voltage_options[0]));
     return send_cjson_response(req, root);

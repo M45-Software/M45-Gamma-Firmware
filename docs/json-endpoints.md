@@ -45,6 +45,8 @@ Response fields:
 | `hardware`, `booting`, `setup_mode`, `setup_ssid`, `setup_ip` | mixed | Hardware and setup mode state. |
 | `asic_ready`, `asic_power_enabled`, `model`, `asic_model`, `asic_chips` | mixed | ASIC identity and power state. |
 | `firmware_board` | string | Board ID embedded in the running build. |
+| `stock_frequency_mhz`, `stock_voltage_mv` | number | Build's stock clock and core voltage. |
+| `clock_presets_mhz` | array of numbers | Board-specific clock presets. An empty list selects the Gamma preset range. |
 | `frequency_mhz`, `hashrate_ghs`, `hashrate_nominal_ghs` | number | Current clock and hashrate. |
 | `domain_hashrate_ghs`, `domain_hashrates_ghs` | number/array | Domain hashrate totals. |
 | `asic_error_rate_percent`, `expected_hashrate_ghs` | number | Performance estimates. |

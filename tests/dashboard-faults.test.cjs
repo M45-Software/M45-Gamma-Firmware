@@ -55,6 +55,36 @@ function dashboard() {
 const stopped = {asic_power_enabled: false, asic_ready: false, booting: false,
   hardware_fault: false, power_fault: 0, hardware_fault_msg: 'no BM1370 detected'};
 
+test('Gamma Duo uses its stock clock and board presets in tuning and calibration', () => {
+  const select = {
+    options: [],
+    replaceChildren(...options) { this.options = options; },
+    appendChild(option) { this.options.push(option); },
+  };
+  const labels = {};
+  const context = vm.createContext({
+    $: () => select, document: {createElement: () => ({})},
+    txt: (id, value) => { labels[id] = value; },
+    CAL_TARGET_TEMP_C: 61, syncPreset() {}, syncOverclockEnabled() {},
+  });
+  vm.runInContext(section('const MAX_FREQUENCY=', 'const AUTO_CLOCK_MAX_WATTS_DEFAULT=') +
+    section('function clamp(', 'function presetParts(') +
+    section('function calibrationTune(', 'function setCalibrationFields('), context);
+
+  context.buildPresets();
+  assert.equal(select.options[0].value, '525,1150');
+  assert.equal(context.calibrationTune(1200).frequency_mhz, 600);
+  context.updateClockProfile({
+    stock_frequency_mhz: 400, stock_voltage_mv: 1150,
+    clock_presets_mhz: [350, 375, 380, 400, 410],
+  });
+  assert.deepEqual(select.options.map(option => option.value),
+    ['400,1150', 'custom', '350,1150', '375,1150', '380,1150', '410,1150']);
+  assert.equal(context.calibrationTune(1150).frequency_mhz, 400);
+  assert.equal(labels['calibration-clock'], '400 MHz / 61 C');
+  assert.match(labels['oc-preset-warning'], /410 MHz/);
+});
+
 test('failed ASIC startup shows the reason and permits a manual retry', () => {
   const ui = dashboard();
   ui.status(stopped);

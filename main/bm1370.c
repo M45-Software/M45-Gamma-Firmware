@@ -22,6 +22,7 @@
 #define BM1370_CHIP_ID_RESPONSE_LENGTH 11
 #define BM1370_RESULT_LENGTH 11
 #define BM1370_RESULT_JOB_RESPONSE_FLAG 0x80
+#define BM1370_CORE_REGISTER_DELAY_MS 10
 
 #define TYPE_JOB 0x20
 #define TYPE_CMD 0x40
@@ -231,9 +232,21 @@ static void log_chip_id_read_event(void *context, bool recovered)
                                              : "ASIC chip-ID read retrying");
 }
 
+static void write_init_core_register(uint8_t group, uint8_t address,
+                                    uint8_t selector, uint8_t value, bool settle)
+{
+    _send_BM1370(TYPE_CMD | group | CMD_WRITE,
+                 (uint8_t[]){address, 0x3C, 0x80, 0x00, selector, value}, 6,
+                 BM1370_SERIALTX_DEBUG);
+    if (settle) {
+        vTaskDelay(pdMS_TO_TICKS(BM1370_CORE_REGISTER_DELAY_MS));
+    }
+}
+
 uint8_t BM1370_init(void * pvParameters)
 {
     GlobalState * GLOBAL_STATE = (GlobalState *)pvParameters;
+    address_interval = 0;
 
     // set version mask
     for (int i = 0; i < 3; i++) {
@@ -244,10 +257,14 @@ uint8_t BM1370_init(void * pvParameters)
     int chip_counter = count_asic_chips(asic_count, BM1370_CHIP_ID, BM1370_CHIP_ID_RESPONSE_LENGTH,
                                         request_chip_id_read, log_chip_id_read_event, GLOBAL_STATE);
 
-    if (chip_counter <= 0 || chip_counter > 256) {
+    if (chip_counter == 0 || chip_counter != asic_count || chip_counter > UINT8_MAX) {
         ESP_LOGE(TAG, "Invalid BM1370 chip count detected: %d", chip_counter);
         return 0;
     }
+    // ESP-Miner v2.15.4 uses ClockDelayCtrlV2 and settled core-register
+    // writes when configuring the BM1370 chain, including Gamma Duo.
+    const bool multi_chip = chip_counter > 1;
+    const uint8_t clock_delay = multi_chip ? 0x10 : 0x0C;
 
 
     // set version mask
@@ -281,16 +298,26 @@ uint8_t BM1370_init(void * pvParameters)
 
     //Core Register Control
     //unsigned char init9[11] = {0x55, 0xAA, 0x51, 0x09, 0x00, 0x3C, 0x80, 0x00, 0x8B, 0x00, 0x12};
-    _send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0x3C, 0x80, 0x00, 0x8B, 0x00}, 6, BM1370_SERIALTX_DEBUG);
+    write_init_core_register(GROUP_ALL, 0, 0x8B, 0x00, multi_chip);
 
     //Core Register Control
     //TX: 55 AA 51 09 [00 3C 80 00 80 0C] 11  //command all chips, write chip address 00, register 3C, data 80 00 80 0C - Core Register Control
-    _send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0x3C, 0x80, 0x00, 0x80, 0x0C}, 6, BM1370_SERIALTX_DEBUG); //from S21Pro dump
+    write_init_core_register(GROUP_ALL, 0, 0x80, clock_delay, multi_chip);
     //_send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0x3C, 0x80, 0x00, 0x80, 0x18}, 6, BM1370_SERIALTX_DEBUG); //from S21 dump
 
     uint16_t difficulty = GLOBAL_STATE->DEVICE_CONFIG.family.asic.difficulty;
+    if (multi_chip) {
+        _send_BM1370(TYPE_CMD | GROUP_ALL | CMD_WRITE,
+                     (uint8_t[]){0x00, 0x14, 0x00, 0x00, 0x00, 0xFF}, 6, BM1370_SERIALTX_DEBUG);
+        vTaskDelay(pdMS_TO_TICKS(BM1370_CORE_REGISTER_DELAY_MS));
+    }
     
     BM1370_set_job_difficulty(difficulty);
+    if (multi_chip) {
+        vTaskDelay(pdMS_TO_TICKS(BM1370_CORE_REGISTER_DELAY_MS));
+        _send_BM1370(TYPE_CMD | GROUP_ALL | CMD_WRITE,
+                     (uint8_t[]){0x00, 0x54, 0x00, 0x00, 0x00, 0x03}, 6, BM1370_SERIALTX_DEBUG);
+    }
 
     //Analog Mux Control -- not sent on S21 Pro?
     // unsigned char init12[11] = {0x55, 0xAA, 0x51, 0x09, 0x00, 0x54, 0x00, 0x00, 0x00, 0x03, 0x1D};
@@ -300,9 +327,13 @@ uint8_t BM1370_init(void * pvParameters)
     //TX: 55 AA 51 09 [00 58 00 01 11 11] 0D  //command all chips, write chip address 00, register 58, data 01 11 11 11 - Set the IO Driver Strength on chip 00
     _send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0x58, 0x00, 0x01, 0x11, 0x11}, 6, BM1370_SERIALTX_DEBUG); //from S21Pro dump
     //_send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0x58, 0x02, 0x11, 0x11, 0x11}, 6, BM1370_SERIALTX_DEBUG); //from S21Pro dump
-    
+    if (multi_chip) {
+        _send_BM1370(TYPE_CMD | GROUP_ALL | CMD_WRITE,
+                     (uint8_t[]){0x00, 0x68, 0x5A, 0xA5, 0x5A, 0xA5}, 6, BM1370_SERIALTX_DEBUG);
+    }
 
     for (uint8_t i = 0; i < chip_counter; i++) {
+        const uint8_t address = i * address_interval;
         //TX: 55 AA 41 09 00 [A8 00 07 01 F0] 15    // Reg_A8
         unsigned char set_a8_register[6] = {i * address_interval, 0xA8, 0x00, 0x07, 0x01, 0xF0};
         _send_BM1370((TYPE_CMD | GROUP_SINGLE | CMD_WRITE), set_a8_register, 6, BM1370_SERIALTX_DEBUG);
@@ -310,14 +341,11 @@ uint8_t BM1370_init(void * pvParameters)
         unsigned char set_18_register[6] = {i * address_interval, 0x18, 0xF0, 0x00, 0xC1, 0x00};
         _send_BM1370((TYPE_CMD | GROUP_SINGLE | CMD_WRITE), set_18_register, 6, BM1370_SERIALTX_DEBUG);
         //TX: 55 AA 41 09 00 [3C 80 00 8B 00] 1A    // Core Register Control
-        unsigned char set_3c_register_first[6] = {i * address_interval, 0x3C, 0x80, 0x00, 0x8B, 0x00};
-        _send_BM1370((TYPE_CMD | GROUP_SINGLE | CMD_WRITE), set_3c_register_first, 6, BM1370_SERIALTX_DEBUG);
+        write_init_core_register(GROUP_SINGLE, address, 0x8B, 0x00, multi_chip);
         //TX: 55 AA 41 09 00 [3C 80 00 80 0C] 19    // Core Register Control
-        unsigned char set_3c_register_second[6] = {i * address_interval, 0x3C, 0x80, 0x00, 0x80, 0x0C};
-        _send_BM1370((TYPE_CMD | GROUP_SINGLE | CMD_WRITE), set_3c_register_second, 6, BM1370_SERIALTX_DEBUG);
+        write_init_core_register(GROUP_SINGLE, address, 0x80, clock_delay, multi_chip);
         //TX: 55 AA 41 09 00 [3C 80 00 82 AA] 05    // Core Register Control
-        unsigned char set_3c_register_third[6] = {i * address_interval, 0x3C, 0x80, 0x00, 0x82, 0xAA};
-        _send_BM1370((TYPE_CMD | GROUP_SINGLE | CMD_WRITE), set_3c_register_third, 6, BM1370_SERIALTX_DEBUG);
+        write_init_core_register(GROUP_SINGLE, address, 0x82, 0xAA, multi_chip);
     }
 
     //Some misc settings?
@@ -328,7 +356,7 @@ uint8_t BM1370_init(void * pvParameters)
     // TX: 55 AA 51 09 [00 B9 00 00 44 80] 0D    //command all chips, write chip address 00, register B9, data 00 00 44 80 -- duplicate of first command in series
     _send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0xB9, 0x00, 0x00, 0x44, 0x80}, 6, BM1370_SERIALTX_DEBUG);
     // TX: 55 AA 51 09 [00 3C 80 00 8D EE] 1B    //command all chips, write chip address 00, register 3C, data 80 00 8D EE
-    _send_BM1370((TYPE_CMD | GROUP_ALL | CMD_WRITE), (uint8_t[]){0x00, 0x3C, 0x80, 0x00, 0x8D, 0xEE}, 6, BM1370_SERIALTX_DEBUG);
+    write_init_core_register(GROUP_ALL, 0, 0x8D, 0xEE, multi_chip);
 
     //ramp up the hash frequency
     do_frequency_transition(GLOBAL_STATE, BM1370_send_hash_frequency);
@@ -455,14 +483,21 @@ task_result * BM1370_process_work(void * pvParameters)
     return &result;
 }
 
-void BM1370_read_registers(void)
+void BM1370_read_registers(uint8_t chip_count)
 {
+    if (address_interval <= 0) {
+        return;
+    }
+    const uint8_t group = chip_count == 1 ? GROUP_ALL : GROUP_SINGLE;
     const size_t count =
         sizeof(HASHRATE_REGISTER_ADDRESSES) / sizeof(HASHRATE_REGISTER_ADDRESSES[0]);
-    for (size_t i = 0; i < count; ++i) {
-        const uint8_t reg = HASHRATE_REGISTER_ADDRESSES[i];
-        _send_BM1370((TYPE_CMD | GROUP_ALL | CMD_READ), (uint8_t[]){0x00, reg}, 2,
-                     BM1370_SERIALTX_DEBUG);
-        vTaskDelay(1 / portTICK_PERIOD_MS);
+    for (uint8_t chip = 0; chip < chip_count; ++chip) {
+        const uint8_t address = chip * address_interval;
+        for (size_t i = 0; i < count; ++i) {
+            const uint8_t reg = HASHRATE_REGISTER_ADDRESSES[i];
+            _send_BM1370((TYPE_CMD | group | CMD_READ), (uint8_t[]){address, reg}, 2,
+                         BM1370_SERIALTX_DEBUG);
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
     }
 }

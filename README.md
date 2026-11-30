@@ -2,7 +2,7 @@
 
 ![M45 Bitaxe web dashboard](docs/screenshots/dashboard.png)
 
-M45 is experimental firmware for single-chip Bitaxe Gamma miners. It gives the Gamma a
+M45 is experimental firmware for Bitaxe Gamma and Gamma Duo miners. It provides a
 local web dashboard, QR-assisted setup, weighted multi-pool mining, and opt-in
 overclock controls while booting at stock ASIC settings by default.
 
@@ -51,10 +51,10 @@ ESP-Miner-compatible API routes.
 ### Hardware
 
 The experimental hardware branch builds for Bitaxe Gamma `600`, `601`,
-`602`, and `603`. These revisions share the following hardware:
+`602`, and `603` and Gamma Duo `650`. These revisions share the following hardware:
 
 - ESP32-S3 with 16 MB flash and octal PSRAM.
-- BM1370 ASIC, stock default `525 MHz` at `1150 mV`.
+- BM1370 ASICs. Gamma runs one chip at a stock `525 MHz`. Gamma Duo runs two BM1370XP chips at a stock `400 MHz`. Both use `1150 mV` at stock.
 - TPS546 PMBus regulator at I2C address `0x24`.
 - EMC2101 fan controller on the Bitaxe I2C bus.
 - SSD1306 OLED at `0x3c`, `128x32`, on the Bitaxe I2C bus.
@@ -78,9 +78,14 @@ M45 also recognizes the built-in profiles from
 | Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 |
 
 The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
-display. The table lists the tracked upstream hardware. Currently the single-chip
-Gamma revisions have a build target. Firmware builds and packaging are checked
-in CI for all four. Physical validation of the experimental branch is pending.
+display. The table lists the tracked upstream hardware. CI builds and packages
+the Gamma and Gamma Duo targets. Physical validation of the experimental branch
+is pending.
+
+Gamma Duo startup requires both chips. The dashboard displays four hashrate
+domains per chip. Its Auto Clock uses the upstream `350`, `375`, `380`, `400`,
+and `410 MHz` presets and its voltage calibration starts at the stock clock
+and voltage.
 
 ### First Boot
 

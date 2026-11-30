@@ -14,6 +14,7 @@
 #define BITMAIN_CHIP_ID_TIMEOUT_MS 1000
 #define BITMAIN_CHIP_ID_RETRY_WINDOW_MS 5000
 #define BITMAIN_CHIP_ID_RETRY_DELAY_MS 100
+#define BITMAIN_CHIP_ID_REPLY_SETTLE_MS 100
 #define BITMAIN_WORK_TIMEOUT_MS 10000
 #define BITMAIN_MAX_CHIP_ID_RESPONSE_BYTES 16
 
@@ -63,6 +64,9 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
                       void (*request_read)(void *),
                       void (*read_event)(void *, bool), void *context)
 {
+    if (asic_count == 0) {
+        return 0;
+    }
     if (chip_id_response_length <= 0 ||
         chip_id_response_length > BITMAIN_MAX_CHIP_ID_RESPONSE_BYTES) {
         ESP_LOGE(TAG, "invalid CHIP_ID response length %d", chip_id_response_length);
@@ -85,8 +89,13 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
             request_read(context);
         }
         const int64_t remaining_ms = (timeout_us - elapsed_us + 999) / 1000;
-        const uint16_t read_ms = remaining_ms < BITMAIN_CHIP_ID_TIMEOUT_MS
-                                     ? (uint16_t)remaining_ms : BITMAIN_CHIP_ID_TIMEOUT_MS;
+        const bool chain_complete = chip_counter == asic_count;
+        // Give a multi-chip reply time to finish before accepting the chain.
+        // Any additional valid response indicates a different chain length.
+        const uint16_t max_read_ms = chain_complete ? BITMAIN_CHIP_ID_REPLY_SETTLE_MS
+                                                    : BITMAIN_CHIP_ID_TIMEOUT_MS;
+        const uint16_t read_ms = remaining_ms < max_read_ms ? (uint16_t)remaining_ms
+                                                           : max_read_ms;
         const int received = SERIAL_rx(buffer, (uint16_t)chip_id_response_length, read_ms);
         bool valid = received == chip_id_response_length;
         if (valid) {
@@ -98,10 +107,13 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
             ESP_LOGI(TAG, "chip %d detected: CORE_NUM=0x%02x ADDR=0x%02x", chip_counter,
                      buffer[4], buffer[5]);
             ++chip_counter;
-            if (asic_count > 0 && chip_counter >= asic_count) {
+            if (asic_count == 1 || chip_counter > asic_count) {
                 break;
             }
             continue;
+        }
+        if (chain_complete && received == 0) {
+            break;
         }
         if (!retrying) {
             ESP_LOGW(TAG, "CHIP_ID read failed or invalid (%d bytes); retrying reads up to %ums",
@@ -111,11 +123,8 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
             }
             retrying = true;
         }
-        // Do not re-query a partially discovered chain and count its first
-        // chip twice. Gamma602 has one chip, so its failures retry below.
-        if (chip_counter > 0) {
-            break;
-        }
+        // After the first valid reply, keep listening to the same broadcast.
+        // A new broadcast would let the first chip count twice.
         const int64_t delay_remaining_us = timeout_us - (esp_timer_get_time() - started_us);
         if (delay_remaining_us <= 0) {
             break;
@@ -126,7 +135,8 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
     }
 
     if (chip_counter != asic_count) {
-        ESP_LOGW(TAG, "%d chip(s) detected on chain, expected %u", chip_counter, asic_count);
+        ESP_LOGE(TAG, "%d chip(s) detected on chain, expected %u", chip_counter, asic_count);
+        return 0;
     } else if (retrying && read_event != NULL) {
         read_event(context, true);
     }

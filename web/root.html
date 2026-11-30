@@ -145,8 +145,8 @@
 <div class=subvalue>Preset voltage trim.</div></div>
 <label class='toggle-row oc-temp-comp' for=oc-temp-compensation><input id=oc-temp-compensation type=checkbox checked>
 <span class=toggle-text><span class=label>ASIC Temperature Compensation</span><span id=oc-temp-compensation-note class=subvalue>--</span></span></label>
-<div class=formula-note>Warm formula: voltage mV = round5(1150 + 0.35 * (MHz - 850)) + offset.</div>
-<div class='formula-note oc-preset-warning'>Over 1200 MHz rarely increases real performance. Auto Clock is capped at 1200 MHz.</div>
+<div id=oc-preset-formula class=formula-note>Warm formula: voltage mV = round5(1150 + 0.35 * (MHz - 850)) + offset.</div>
+<div id=oc-preset-warning class='formula-note oc-preset-warning'>Over 1200 MHz rarely increases real performance. Auto Clock is capped at 1200 MHz.</div>
 </div></article>
 <article id=oc-manual-card class='panel wide oc-card'><div class=label>Manual Target</div><div class='settings-form oc-card-fields'>
 <div class=field><label for=cfg-frequency>Frequency MHz</label><input id=cfg-frequency type=number max=1500></div>
@@ -208,7 +208,7 @@
 </section></section>
 <section id=calibration-view class=hidden><section class=grid>
 <article class='panel full'><div class=metric-head><div class=label>Overclock Voltage Calibration</div><span class='pill warn'>RUNTIME</span></div>
-<div class='value small'>600 MHz / 61 C</div><div class=subvalue>Find a per-device voltage offset for overclock presets. Step down until hashrate drops, ASIC errors rise, or the 750 mV calibration floor is reached, then add 10 mV safety.</div>
+<div id=calibration-clock class='value small'>600 MHz / 61 C</div><div class=subvalue>Find a per-device voltage offset for overclock presets. Step down until hashrate drops, ASIC errors rise, or the 750 mV calibration floor is reached, then add 10 mV safety.</div>
 <div class=calibration-row><button id=calibrate-base class=secondary type=button disabled>Waiting for shares</button>
 <button id=save-calibration class=primary type=button disabled>Save Calibration</button>
 <span id=calibration-status class=status-text></span></div></article>

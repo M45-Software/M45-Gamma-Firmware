@@ -61,13 +61,21 @@ menu "M45 Firmware"
         bool "Auto Stratum difficulty"
         default y
 
+    config M45_BITAXE_ASIC_FREQUENCY_OVERRIDE
+        bool "Override the board's stock ASIC frequency"
+        default n
+
     config M45_BITAXE_ASIC_FREQUENCY_MHZ
-        int "BM1370 frequency MHz"
+        int "Build-time ASIC frequency override (MHz)"
         range 1 1500
         default 525
 
+    config M45_BITAXE_ASIC_VOLTAGE_OVERRIDE
+        bool "Override the board's stock ASIC voltage"
+        default n
+
     config M45_BITAXE_ASIC_VOLTAGE_MV
-        int "BM1370 core voltage mV"
+        int "Build-time ASIC core voltage override (mV)"
         range 500 1370
         default 1150
 

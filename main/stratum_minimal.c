@@ -62,7 +62,6 @@
 #define RESPONSE_ID_SLOTS 16
 #define HASHRATE_WINDOW_US 60000000ULL
 #define HASHRATE_SAMPLE_US 2000000ULL
-#define HASHRATE_SANITY_MAX_GHS 1000000.0
 #define ASIC_HASHRATE_POLL_MS 15000
 #define ASIC_HASHRATE_SETTLE_MS 100
 #define ASIC_HASHRATE_STALE_US 45000000ULL
@@ -1481,7 +1480,7 @@ static void asic_hashrate_monitor_task(void *arg)
             xSemaphoreTake(g_work_reset_lock, portMAX_DELAY);
             if (g_state->ASIC_initalized && !atomic_load(&g_work_paused)) {
                 read_started_us = (uint64_t)esp_timer_get_time();
-                BM1370_read_registers();
+                BM1370_read_registers(g_state->DEVICE_CONFIG.family.asic_count);
             }
             xSemaphoreGive(g_work_reset_lock);
             if (read_started_us != 0) {

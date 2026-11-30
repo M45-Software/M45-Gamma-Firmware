@@ -15,6 +15,7 @@
 #include "stratum_minimal.h"
 
 #define STATUS_JSON_BUFFER_SIZE (32 * 1024)
+#define CLOCK_PRESETS_JSON_SIZE 256
 
 
 typedef struct {
@@ -27,6 +28,7 @@ typedef struct {
     char pool_host[160];
     char hardware_fault_msg[2048];
     char imported_board_version[32];
+    char clock_presets_json[CLOCK_PRESETS_JSON_SIZE];
     char auto_clock_hold_reason[128];
     char tps546_model[24];
     char domain_hashrates_json[512];
@@ -40,8 +42,29 @@ typedef struct {
 
 _Static_assert(sizeof(((status_handler_scratch_t *)0)->hardware_fault_msg) >=
                2 * M45_FAULT_MESSAGE_MAX + 1, "fault JSON escape capacity");
-_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048),
+_Static_assert(CLOCK_PRESETS_JSON_SIZE >= 2 * (3 + 6 * M45_ASIC_CLOCK_PRESET_MAX),
+               "clock preset JSON capacity");
+_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 96),
                "status response needs headroom for fault diagnostics");
+
+static void format_clock_presets_json(char dest[CLOCK_PRESETS_JSON_SIZE])
+{
+    const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    size_t used = 1;
+    dest[0] = '[';
+    for (uint8_t i = 0; i < asic->clock_preset_count && i < M45_ASIC_CLOCK_PRESET_MAX; ++i) {
+        const int written = snprintf(dest + used, CLOCK_PRESETS_JSON_SIZE - used,
+                                     "%s%u", i == 0 ? "" : ",",
+                                     (unsigned)asic->clock_presets_mhz[i]);
+        if (written < 0 || (size_t)written >= CLOCK_PRESETS_JSON_SIZE - used - 1) {
+            strcpy(dest, "[]");
+            return;
+        }
+        used += (size_t)written;
+    }
+    dest[used++] = ']';
+    dest[used] = '\0';
+}
 
 
 static bool format_share_events_json(status_handler_scratch_t *scratch)
@@ -266,6 +289,7 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
     json_escape(scratch->imported_board_version,
                 sizeof(scratch->imported_board_version),
                 m45_config_imported_board_version());
+    format_clock_presets_json(scratch->clock_presets_json);
     json_escape(scratch->auto_clock_hold_reason, sizeof(scratch->auto_clock_hold_reason),
                 auto_clock->hold_reason);
     json_escape(scratch->tps546_model, sizeof(scratch->tps546_model),
@@ -405,6 +429,9 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"model\":\"%s %s\","
                  "\"asic_model\":\"%s\","
                  "\"asic_chips\":%u,"
+                 "\"stock_frequency_mhz\":%u,"
+                 "\"stock_voltage_mv\":%u,"
+                 "\"clock_presets_mhz\":%s,"
                  "\"frequency_mhz\":%.0f,"
                  "\"hashrate_ghs\":%.2f,"
                  "\"hashrate_nominal_ghs\":%.2f,"
@@ -529,6 +556,8 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  asic_power_enabled ? "true" : "false",
                  context->state->DEVICE_CONFIG.family.name, context->state->DEVICE_CONFIG.board_version,
                  context->state->DEVICE_CONFIG.family.asic.name, chip_count,
+                 (unsigned)m45_config_stock_frequency_mhz(),
+                 (unsigned)m45_config_stock_voltage_mv(), scratch->clock_presets_json,
                  context->state->POWER_MANAGEMENT_MODULE.actual_frequency,
                  stats->measured_hashrate_ghs, stats->nominal_hashrate_ghs,
                  stats->domain_hashrate_ghs, scratch->domain_hashrates_json,
