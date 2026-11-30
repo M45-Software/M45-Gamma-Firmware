@@ -6,7 +6,7 @@
 #include "m45_config.h"
 #include "m45_auto_clock_voltage.h"
 #include "m45_firmware_identity.h"
-#include "tps546.h"
+#include "m45_board_profile.h"
 #define CONFIG_M45_BITAXE_ASIC_FREQUENCY_MHZ 525
 #define CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV 1150
 #define ESP_LOGW(...) ((void)0)
@@ -16,9 +16,14 @@
 #define pdMS_TO_TICKS(x) (x)
 typedef unsigned TickType_t;
 typedef struct {
+    DeviceConfig DEVICE_CONFIG;
     struct {float actual_frequency;} POWER_MANAGEMENT_MODULE;
     struct {bool hardware_fault;} SYSTEM_MODULE;
 } GlobalState;
+typedef struct {
+    bool input_meter;
+    float read_vout, read_vin, read_iout, read_temp_c, input_current_a, input_power_w;
+} bitaxe_gamma602_power_snapshot_t;
 static TickType_t tick, g_auto_clock_next_tick;
 static uint8_t g_auto_clock_up_dwell_ticks, g_auto_clock_down_dwell_ticks;
 static uint16_t g_commanded_voltage_mv;
@@ -48,7 +53,7 @@ static esp_err_t auto_clock_apply_preset(GlobalState *s, const m45_config_t *c,
 }
 /* CONTROLLER_UNDER_TEST */
 static GlobalState state;
-static TPS546_StatusSnapshot averaged, raw;
+static bitaxe_gamma602_power_snapshot_t averaged, raw;
 static void reset(unsigned frequency, unsigned millivolts) {
     config = (m45_config_t){.overclock_enabled=true, .auto_clock_enabled=true,
         .fan_override_enabled=true, .auto_clock_target_temp_c=62, .auto_clock_max_watts=40,
@@ -57,9 +62,10 @@ static void reset(unsigned frequency, unsigned millivolts) {
         .safety_tps546_temp_max_c=110, .safety_iout_warn_deciamps=290,
         .safety_iout_fault_deciamps=330, .safety_input_voltage_min_mv=4800,
         .safety_input_voltage_expected_min_mv=4950};
-    state = (GlobalState){.POWER_MANAGEMENT_MODULE.actual_frequency=frequency};
-    averaged = (TPS546_StatusSnapshot){.read_vout=millivolts/1000.0f, .read_iout=20,
-        .read_vin=5.15f, .read_temp1=70};
+    state = (GlobalState){.DEVICE_CONFIG = *m45_board_profile_default(),
+        .POWER_MANAGEMENT_MODULE.actual_frequency=frequency};
+    averaged = (bitaxe_gamma602_power_snapshot_t){.read_vout=millivolts/1000.0f, .read_iout=20,
+        .read_vin=5.15f, .read_temp_c=70};
     raw = averaged;
     g_commanded_voltage_mv = millivolts;
     g_auto_clock_voltage = (m45_auto_clock_voltage_state_t){0};
@@ -73,7 +79,7 @@ static void reset(unsigned frequency, unsigned millivolts) {
 static void step(unsigned now, float temp) {
     tick = now;
     averaged.read_vout = g_commanded_voltage_mv / 1000.0f;
-    assert(apply_auto_clock_control(&state, temp, temp, &averaged, &raw) == ESP_OK);
+    assert(apply_auto_clock_control(&state, temp, temp, &averaged, raw.read_vin) == ESP_OK);
 }
 static void guard_tests(void) {
     m45_auto_clock_voltage_state_t s = {0};
@@ -130,11 +136,33 @@ static void duo_tests(void)
     assert(state.POWER_MANAGEMENT_MODULE.actual_frequency < 410);
 }
 
+static void legacy_tests(void)
+{
+    assert(m45_config_min_core_target_mv() == 990);
+    reset(485, 1200);
+    averaged.input_meter = true;
+    averaged.read_iout = NAN;
+    averaged.input_current_a = 4.70f;
+    averaged.input_power_w = 24.80f;
+    for (unsigned t = 100; t <= 15100; t += 5000) step(t, 55);
+    assert(state.POWER_MANAGEMENT_MODULE.actual_frequency <= 485);
+    raw.read_vin = 4.99f;
+    step(15200, 55);
+    assert(g_auto_clock_status.input_voltage_limited);
+    assert(strstr(g_auto_clock_status.hold_reason, "INA260 VIN"));
+    assert(state.POWER_MANAGEMENT_MODULE.actual_frequency < 485);
+}
+
 int main(void) {
     guard_tests();
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, "650") == 0) {
         duo_tests();
         puts("Gamma Duo stock clock and board-specific Auto Clock tests passed");
+        return 0;
+    }
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, "201") == 0) {
+        legacy_tests();
+        puts("Legacy Ultra input power ceiling and voltage guard tests passed");
         return 0;
     }
     reset(850, 1150);

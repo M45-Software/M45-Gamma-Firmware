@@ -47,13 +47,15 @@ static const FamilyConfig FAMILY_GAMMA_HEX = {"GammaHex", ASIC_GAMMA_HEX, 6, 2, 
     .fan = fan_controller, .power = power_topology, .power_consumption_target = watts
 #define LEGACY_MAX(version) \
     {ORIGINAL_BOARD(version, FAMILY_MAX, M45_FAN_EMC2101, M45_POWER_DS4432U_INA260, 12), \
-     .plug_sense = true, .asic_enable = true}
+     .plug_sense = true, .asic_enable = true, .input_power_limit_w = 25}
 #define LEGACY_ULTRA(version, enable_pin) \
     {ORIGINAL_BOARD(version, FAMILY_ULTRA, M45_FAN_EMC2101, M45_POWER_DS4432U_INA260, 12), \
-     .plug_sense = true, .asic_enable = enable_pin, .emc_internal_temp = true, .temp_offset = 5}
+     .plug_sense = true, .asic_enable = enable_pin, .emc_internal_temp = true, \
+     .temp_offset = 5, .input_power_limit_w = 25}
 #define LEGACY_SUPRA(version) \
     {ORIGINAL_BOARD(version, FAMILY_SUPRA, M45_FAN_EMC2101, M45_POWER_DS4432U_INA260, 12), \
-     .plug_sense = true, .asic_enable = true, .emc_internal_temp = true, .temp_offset = 5}
+     .plug_sense = true, .asic_enable = true, .emc_internal_temp = true, \
+     .temp_offset = 5, .input_power_limit_w = 40}
 #define HEX_BOARD(version, board_family, watts) \
     {ORIGINAL_BOARD(version, board_family, M45_FAN_EMC2302, M45_POWER_TPS546, watts), \
      .tmp1075 = true, .temp_offset = 10}

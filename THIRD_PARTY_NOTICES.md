@@ -22,6 +22,10 @@ Hardware/protocol details used from this upstream project:
   addressed hashrate counter reads from ESP-Miner v2.15.4.
 - BM1366 and BM1368 initialization sequences, PLL parameters, job and result
   layouts, and stock clock presets. The adaptation is in `main/bm136x.c`.
+- DS4432U feedback-network constants, regulator-enable and barrel-detect wiring,
+  and the core ADC channel. The adaptation is in `main/m45_legacy_power.c`.
+  INA260 register units and identity values are from the
+  [Texas Instruments INA260 datasheet](https://www.ti.com/lit/ds/symlink/ina260.pdf).
 
 Local firmware behavior, Stratum protocol handling, Bitcoin job construction,
 hashing utilities, app state, TPS546 PMBus control, OLED, Wi-Fi, HTTP, and

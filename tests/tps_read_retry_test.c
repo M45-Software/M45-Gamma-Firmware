@@ -18,7 +18,9 @@
 static int g_power_snapshot_lock;
 static m45_telemetry_extrema_t g_telemetry_extrema;
 static const char *TAG = "test";
+enum { M45_POWER_TPS546, M45_POWER_DS4432U_INA260 };
 typedef struct {
+    struct { unsigned power; } DEVICE_CONFIG;
     struct { bool hardware_fault; char hardware_fault_msg[1024]; } SYSTEM_MODULE;
     struct { float core_voltage; } POWER_MANAGEMENT_MODULE;
 } GlobalState;
@@ -29,6 +31,7 @@ typedef struct {
 } bitaxe_gamma602_safety_limits_t;
 static const m45_config_t config = {700, 1400};
 static bool g_tps546_ready = true, g_regulator_enabled = true;
+static bool g_legacy_power_ready;
 static uint16_t g_commanded_voltage_mv;
 static unsigned read_calls, write_calls, records, delay_calls, remembered, stored;
 static unsigned read_duration_ms;
@@ -39,6 +42,13 @@ static TPS546_StatusSnapshot sample;
 static m45_fault_context_t fault_context;
 static char last_reason[1024], hardware_status[64];
 static const m45_config_t *m45_config_get(void) { return &config; }
+static uint16_t m45_config_min_core_target_mv(void) { return 500; }
+static esp_err_t m45_legacy_power_set_voltage(float volts) {
+    (void)volts; assert(false); return ESP_FAIL;
+}
+static esp_err_t wait_for_legacy_core_voltage(GlobalState *s, float volts, const m45_config_t *c) {
+    (void)s; (void)volts; (void)c; assert(false); return ESP_FAIL;
+}
 static void set_hw_status(const char *s) { snprintf(hardware_status, sizeof(hardware_status), "%s", s); }
 const char *esp_err_to_name(esp_err_t e) { return e == ESP_ERR_TIMEOUT ? "ESP_ERR_TIMEOUT" : "ESP_FAIL"; }
 static int64_t esp_timer_get_time(void) { return now_us; }

@@ -28,7 +28,12 @@ static const m45_config_t *m45_config_get(void) { static const m45_config_t c = 
 static bool domain_reboot_recovery_pending(void) { return recovering; }
 static unsigned xTaskGetTickCount(void) { return (unsigned)(now_us / 1000); }
 static int64_t esp_timer_get_time(void) { return now_us; }
-static esp_err_t bitaxe_fan_read_asic_temp_c(float *out) { *out = sensor; return read_error; }
+static esp_err_t bitaxe_fan_read_asic_temp_c(const GlobalState *state, float *out)
+{
+    (void)state;
+    *out = sensor;
+    return read_error;
+}
 static void log_asic_temp_no_reading(float temp) { (void)temp; }
 static void remember_fault_asic_temperature(float temp) { (void)temp; ++remembered; }
 static const char *esp_err_to_name(esp_err_t err) { (void)err; return "read failed"; }

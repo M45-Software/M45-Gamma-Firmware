@@ -110,6 +110,14 @@ menu "M45 Firmware"
         int "ASIC reset GPIO"
         default 1
 
+    config GPIO_ASIC_ENABLE
+        int "Legacy regulator enable GPIO pin"
+        default 10
+
+    config GPIO_PLUG_SENSE
+        int "Legacy barrel plug sense GPIO pin"
+        default 12
+
     config GPIO_I2C_SDA
         int "Bitaxe I2C SDA GPIO"
         default 47

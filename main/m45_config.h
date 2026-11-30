@@ -150,6 +150,7 @@ uint16_t m45_config_effective_pool_difficulty(const m45_config_t *config,
                                               uint8_t asic_count);
 uint16_t m45_config_stock_frequency_mhz(void);
 uint16_t m45_config_stock_voltage_mv(void);
+uint16_t m45_config_min_core_target_mv(void);
 uint16_t m45_config_effective_asic_frequency_mhz(const m45_config_t *config);
 uint16_t m45_config_effective_asic_voltage_mv(const m45_config_t *config);
 int16_t m45_config_asic_voltage_temp_compensation_mv(const m45_config_t *config,

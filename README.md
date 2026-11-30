@@ -50,40 +50,44 @@ ESP-Miner-compatible API routes.
 
 ### Hardware
 
-The experimental hardware branch builds for Ultra `207`, Supra `402` and
-`403`, Gamma `600` through `603`, and Gamma Duo `650`. These boards share
-the following hardware:
+The experimental hardware branch builds for the Ultra, Supra, Gamma, and Gamma
+Duo revisions marked below. The 16 enabled boards share the following hardware:
 
 - ESP32-S3 with 16 MB flash and octal PSRAM.
-- TPS546 PMBus regulator at I2C address `0x24`.
 - EMC2101 fan controller on the Bitaxe I2C bus.
 - SSD1306 OLED at `0x3c`, `128x32`, on the Bitaxe I2C bus.
 
 M45 also recognizes the built-in profiles from
 [ESP-Miner v2.15.4](https://github.com/bitaxeorg/ESP-Miner/tree/d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80).
 
-| Family | Board IDs | ASICs | Power control | Cooling and ASIC temperature |
-| --- | --- | --- | --- | --- |
-| Max | `2.2`, `102` | 1 × BM1397 | DS4432U, INA260 | EMC2101 |
-| Ultra | `0.11`, `201`, `202`, `203`, `204`, `205` | 1 × BM1366 | DS4432U, INA260 | EMC2101 internal |
-| Ultra | `207` | 1 × BM1366 | TPS546 | EMC2101 |
-| Hex | `302`, `303` | 6 × BM1366 | TPS546, 12 V input | EMC2302, TMP1075 |
-| Supra | `400`, `401` | 1 × BM1368 | DS4432U, INA260 | EMC2101 internal |
-| Supra | `402`, `403` | 1 × BM1368 | TPS546 | EMC2101 |
-| Gamma | `600`, `601`, `602`, `603` | 1 × BM1370 | TPS546 | EMC2101 |
-| Gamma Duo | `650` | 2 × BM1370XP | TPS546 | EMC2101 |
-| Supra Hex | `701`, `702` | 6 × BM1368 | TPS546, 12 V input | EMC2302, TMP1075 |
-| Gamma Turbo | `801` | 2 × BM1370 | TPS546, 12 V input | EMC2103 |
-| Naja Duo | `1201` | 2 × BM1372/BM1373 | TPS546, two voltage domains, 12 V input | EMC2103 |
-| Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 |
+| Family | Board IDs | ASICs | Power control | Cooling and ASIC temperature | Experimental build |
+| --- | --- | --- | --- | --- | --- |
+| Max | `2.2`, `102` | 1 × BM1397 | DS4432U, INA260 | EMC2101 | Pending |
+| Ultra | `0.11`, `201`, `202`, `203`, `204`, `205` | 1 × BM1366 | DS4432U, INA260 | EMC2101 internal | Enabled |
+| Ultra | `207` | 1 × BM1366 | TPS546 | EMC2101 | Enabled |
+| Hex | `302`, `303` | 6 × BM1366 | TPS546, 12 V input | EMC2302, TMP1075 | Pending |
+| Supra | `400`, `401` | 1 × BM1368 | DS4432U, INA260 | EMC2101 internal | Enabled |
+| Supra | `402`, `403` | 1 × BM1368 | TPS546 | EMC2101 | Enabled |
+| Gamma | `600`, `601`, `602`, `603` | 1 × BM1370 | TPS546 | EMC2101 | Enabled |
+| Gamma Duo | `650` | 2 × BM1370XP | TPS546 | EMC2101 | Enabled |
+| Supra Hex | `701`, `702` | 6 × BM1368 | TPS546, 12 V input | EMC2302, TMP1075 | Pending |
+| Gamma Turbo | `801` | 2 × BM1370 | TPS546, 12 V input | EMC2103 | Pending |
+| Naja Duo | `1201` | 2 × BM1372/BM1373 | TPS546, two voltage domains, 12 V input | EMC2103 | Pending |
+| Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 | Pending |
 
 The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
-display. The table lists the tracked upstream hardware. CI checks the eight
-enabled targets. Physical validation is pending for all eight.
+display. CI builds all enabled targets. Physical validation is pending for
+every experimental target.
 
-Stock tuning is `485 MHz / 1200 mV` for Ultra 207, `490 MHz / 1166 mV` for
-Supra 402/403, `525 MHz / 1150 mV` for Gamma 600–603, and
+Stock tuning is `485 MHz / 1200 mV` for Ultra, `490 MHz / 1166 mV` for
+Supra, `525 MHz / 1150 mV` for Gamma 600–603, and
 `400 MHz / 1150 mV` for Gamma Duo 650.
+
+On DS4432U boards, the dashboard shows input power and current from INA260
+and core voltage from the ESP32-S3 ADC. Core-voltage tuning and automatic
+calibration go down to `990 mV`. Board `204` checks for barrel power at
+startup and holds the ASIC in reset when mining stops. The core rail can
+remain live in that state.
 
 Gamma Duo startup requires both chips. The dashboard displays four hashrate
 domains per chip. Its Auto Clock uses the upstream `350`, `375`, `380`, `400`,
@@ -337,17 +341,18 @@ and dismissal of separate fault occurrences.
 
 ### Safety Behavior
 
-The firmware holds ASIC reset low and turns TPS546 output off if a critical
-condition is detected. Default shutdown limits include:
+The firmware holds ASIC reset low and turns off the core regulator where the
+board provides a power switch. Default shutdown limits include:
 
 - ASIC temperature reaches `69 C`.
 - Enabled ASIC VOUT falls below `0.700 V` or reaches `1.400 V`.
 - TPS546 temperature reaches `110 C`.
 - Input VIN falls below `4.8 V` or reaches `5.5 V`.
 - TPS546 output current reaches `33 A`.
+- INA260 input exceeds `25 W` or `5 A` on Ultra, or `40 W` or `8 A` on Supra.
 - Temperature monitor reads fail while hardware is active.
 
-ASIC detection and TPS546 read failures get a 5-second read-retry window.
+ASIC detection and TPS546, INA260, and ADC read failures get a 5-second read-retry window.
 The firmware retries communication without rebooting or cycling ASIC power.
 Read attempts pause 100 ms between failures; an ASIC chip-ID receive can wait
 up to one second for a response within that window.

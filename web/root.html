@@ -115,7 +115,7 @@
 <article class='panel full oc-command-panel'>
 <label class='toggle-row oc-enable-row' for=cfg-overclock-enabled><input id=cfg-overclock-enabled type=checkbox aria-label='Enable overclocking'>
 <span class=toggle-text><span class=label>Overclocking</span><span class=subvalue>Disabled keeps stock ASIC settings enforced.</span></span></label></article>
-<article id=oc-asic-card class='panel wide oc-card oc-power-panel'><div class=metric-head><div class=label>ASIC Power</div>
+<article id=oc-asic-card class='panel wide oc-card oc-power-panel'><div class=metric-head><div id=oc-asic-control-label class=label>ASIC Power</div>
 <span id=oc-asic-state class=pill>--</span></div><div class=oc-asic-row><div id=oc-asic class='value small'>--</div>
 <div class=oc-asic-buttons><button id=oc-asic-power class=secondary type=button disabled>Turn Off</button>
 <button id=oc-asic-restart class=secondary type=button disabled>Restart</button></div></div>
@@ -197,10 +197,10 @@
 <div class=field><label for=limit-asic-voltage-max>VOUT Stop High mV</label><input id=limit-asic-voltage-max type=number min=800 max=1400 step=5></div>
 <div class=field><label for=limit-asic-temp-expected>ASIC Watch C</label><input id=limit-asic-temp-expected type=number min=35 max=69 step=1></div>
 <div class=field><label for=limit-asic-temp-max>ASIC Stop C</label><input id=limit-asic-temp-max type=number min=45 max=69 step=1></div>
-<div class=field><label for=limit-tps546-temp-expected>VR Watch C</label><input id=limit-tps546-temp-expected type=number min=40 max=110 step=1></div>
-<div class=field><label for=limit-tps546-temp-max>VR Stop C</label><input id=limit-tps546-temp-max type=number min=60 max=110 step=1></div>
-<div class=field><label for=limit-iout-warn>IOUT Warn A</label><input id=limit-iout-warn type=number min=5 max=33 step=.5></div>
-<div class=field><label for=limit-iout-fault>IOUT Fault A</label><input id=limit-iout-fault type=number min=6 max=33 step=.5></div>
+<div class='field tps546-only'><label for=limit-tps546-temp-expected>VR Watch C</label><input id=limit-tps546-temp-expected type=number min=40 max=110 step=1></div>
+<div class='field tps546-only'><label for=limit-tps546-temp-max>VR Stop C</label><input id=limit-tps546-temp-max type=number min=60 max=110 step=1></div>
+<div class='field tps546-only'><label for=limit-iout-warn>IOUT Warn A</label><input id=limit-iout-warn type=number min=5 max=33 step=.5></div>
+<div class='field tps546-only'><label for=limit-iout-fault>IOUT Fault A</label><input id=limit-iout-fault type=number min=6 max=33 step=.5></div>
 </div></article>
 <article class='panel full oc-save-panel'><div class=oc-form-actions><button class=primary type=submit>Save &amp; Apply</button>
 <span id=overclock-status class=status-text></span></div></article>
@@ -208,7 +208,7 @@
 </section></section>
 <section id=calibration-view class=hidden><section class=grid>
 <article class='panel full'><div class=metric-head><div class=label>Overclock Voltage Calibration</div><span class='pill warn'>RUNTIME</span></div>
-<div id=calibration-clock class='value small'>600 MHz / 61 C</div><div class=subvalue>Find a per-device voltage offset for overclock presets. Step down until hashrate drops, ASIC errors rise, or the 750 mV calibration floor is reached, then add 10 mV safety.</div>
+<div id=calibration-clock class='value small'>600 MHz / 61 C</div><div class=subvalue>Find a per-device voltage offset for overclock presets. Step down until hashrate drops, ASIC errors rise, or the <span id=calibration-floor>750</span> mV calibration floor is reached, then add 10 mV safety.</div>
 <div class=calibration-row><button id=calibrate-base class=secondary type=button disabled>Waiting for shares</button>
 <button id=save-calibration class=primary type=button disabled>Save Calibration</button>
 <span id=calibration-status class=status-text></span></div></article>

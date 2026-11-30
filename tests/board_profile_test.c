@@ -36,7 +36,12 @@ int main(void)
     assert(m45_board_profile_resolve(NULL, "", false) == NULL);
     assert(m45_board_profile_resolve(NULL, "000", false) == NULL);
     assert(!m45_board_profile_matches_build(NULL));
-    assert(build->power == M45_POWER_TPS546);
+    const bool uses_ina260 = strcmp(build->board_version, "0.11") == 0 ||
+                             (strcmp(build->board_version, "201") >= 0 &&
+                              strcmp(build->board_version, "205") <= 0) ||
+                             strcmp(build->board_version, "400") == 0 ||
+                             strcmp(build->board_version, "401") == 0;
+    assert(build->power == (uses_ina260 ? M45_POWER_DS4432U_INA260 : M45_POWER_TPS546));
     assert(build->fan == M45_FAN_EMC2101);
     const DeviceConfig *duo = m45_board_profile_find("650");
     assert(duo->family.asic_count == 2);
@@ -57,6 +62,9 @@ int main(void)
     const DeviceConfig *legacy_ultra = m45_board_profile_find("204");
     assert(legacy_ultra->plug_sense && !legacy_ultra->asic_enable);
     assert(legacy_ultra->power == M45_POWER_DS4432U_INA260);
+    assert(legacy_ultra->emc_internal_temp && legacy_ultra->temp_offset == 5);
+    assert(legacy_ultra->input_power_limit_w == 25);
+    assert(m45_board_profile_find("401")->input_power_limit_w == 40);
     const DeviceConfig *supra_hex = m45_board_profile_find("702");
     assert(supra_hex->family.asic_count == 6 && supra_hex->family.voltage_domains == 3);
     assert(supra_hex->family.nominal_input_volts == 12 && supra_hex->tmp1075);

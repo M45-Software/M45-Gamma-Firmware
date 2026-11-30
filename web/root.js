@@ -9,7 +9,7 @@ const txt=(id,v)=>{const el=$(id);if(el)el.textContent=v==null||v===''?'--':v};
 const asicName=s=>s.asic_chips===1?s.asic_model:`${s.asic_chips} ${s.asic_model}`;
 const PASSWORD_MASK='........';
 const MAX_FREQUENCY=1500;
-let stockFrequency=525,stockVoltage=1150,clockPresets=[],clockProfileLoaded=false;
+let stockFrequency=525,stockVoltage=1150,clockPresets=[],clockProfileLoaded=false,coreTargetMinMv=500;
 const AUTO_CLOCK_MAX_WATTS_DEFAULT=40,AUTO_CLOCK_MAX_WATTS_MIN=1,AUTO_CLOCK_MAX_WATTS_MAX=100;
 const LIMIT_DEFAULTS={inputMin:4800,inputExpectedMin:4950,inputExpectedMax:5400,inputMax:5500,
 asicMin:700,asicMax:1400,asicTempExpected:65,asicTempMax:69,tpsTempExpected:90,tpsTempMax:110,
@@ -329,7 +329,7 @@ const tf=num(s&&s.auto_clock_target_frequency_mhz),tv=num(s&&s.auto_clock_target
 const capStatusOn=s&&s.auto_clock_max_watts_enabled===true,capStatusWatts=num(s&&s.auto_clock_max_watts);
 const liveCap=capStatusOn&&Number.isFinite(capStatusWatts)?` | cap ${n(capStatusWatts,0)} W`:s&&s.auto_clock_max_watts_enabled===false?' | cap off':capOn?` | cap ${capWatts} W`:' | cap off';
 const live=$('oc-auto-clock-live'),liveText=active&&Number.isFinite(tf)&&Number.isFinite(tv)?`Target ${n(tf,0)} MHz / ${n(tv,0)} mV | cooling watts ${n(pn,1)} / ${n(pt,1)} W${liveCap} | R ${n(tr,1)} C/W`:'Preset step limit: +1 / -3 levels per tick';
-let holdText='';if(vinLimited)holdText='Overclock limited by voltage';else if(ampLimited)holdText='Holding: IOUT limit';else if(vrLimited)holdText='Holding: VR temperature';else if(powerLimited)holdText=/max watts/i.test(reason)?'Holding: watt cap':'Holding: cooling/temperature';else if(tempLimited)holdText='Holding: temperature';
+let holdText='';if(vinLimited)holdText='Overclock limited by voltage';else if(ampLimited)holdText=s?.power_source==='ina260'?'Holding: input current limit':'Holding: IOUT limit';else if(vrLimited)holdText='Holding: VR temperature';else if(powerLimited)holdText=/max watts/i.test(reason)?'Holding: watt cap':'Holding: cooling/temperature';else if(tempLimited)holdText='Holding: temperature';
 else if(waiting)holdText=reason.replace(/^waiting/,'Waiting');
 live.title=reason;
 live.classList.toggle('oc-auto-clock-limit',limited||!!holdText);live.textContent=holdText?`${holdText} | ${liveText}`:liveText;
@@ -483,7 +483,10 @@ function updateClockProfile(status){
   if(clockProfileLoaded)return;
   stockFrequency=Number(status.stock_frequency_mhz)||stockFrequency;
   stockVoltage=Number(status.stock_voltage_mv)||stockVoltage;
+  coreTargetMinMv=Number(status.core_target_min_mv)||coreTargetMinMv;
   $('cfg-voltage').step=stockVoltage%5===0?'5':'1';
+  $('cfg-voltage').min=Math.max(700,coreTargetMinMv);
+  txt('calibration-floor',Math.max(CAL_MIN_MV,coreTargetMinMv));
   if(Array.isArray(status.clock_presets_mhz)){
     clockPresets=status.clock_presets_mhz.filter(f=>Number.isInteger(f)&&f>0&&f<=MAX_FREQUENCY);
   }
@@ -504,9 +507,9 @@ setVal('oc-voltage-offset',off);setVal('oc-auto-clock-voltage-offset',off);retur
 function syncVoltageOffset(sourceId){return setVoltageOffset(val(sourceId))}
 function mirrorVoltageOffset(sourceId){setVal(sourceId==='oc-voltage-offset'?'oc-auto-clock-voltage-offset':'oc-voltage-offset',val(sourceId))}
 function applyVoltageOffset(){const p=presetParts();if(!p)return;
-setVal('cfg-voltage',clamp(p[1]+syncVoltageOffset('oc-voltage-offset'),500,1370))}
+setVal('cfg-voltage',clamp(p[1]+syncVoltageOffset('oc-voltage-offset'),coreTargetMinMv,1370))}
 function syncPreset(){const f=Number(val('cfg-frequency')),v=Number(val('cfg-voltage')),off=voltageOffset();
-const opt=[...$('oc-preset').options].find(o=>{if(o.value==='custom')return false;const p=o.value.split(',').map(Number);return p[0]===f&&clamp(p[1]+off,500,1370)===v});
+const opt=[...$('oc-preset').options].find(o=>{if(o.value==='custom')return false;const p=o.value.split(',').map(Number);return p[0]===f&&clamp(p[1]+off,coreTargetMinMv,1370)===v});
 $('oc-preset').value=opt?opt.value:'custom'}
 let pendingRiskStatus=null;
 function overclockRisk(){const f=Number(val('cfg-frequency')),v=Number(val('cfg-voltage'));
@@ -556,24 +559,35 @@ else if((cfg.warnHigh!=null&&v>=cfg.warnHigh)||(cfg.warnLow!=null&&v<cfg.warnLow
 bar.className='bar '+c;state.className='pill '+c;state.textContent=c==='ok'?'OK':c==='warn'?'WATCH':'LIMIT';updateMetricSparkline(id,sparkValue,sparkCfg,c)}
 function setRanges(s){const l=s.limits;if(!l)return;
 const haveTps=s.tps546_valid,asicTemp=num(s.asic_temp_c)>0?s.asic_temp_c:NaN;
+const legacy=s.power_source==='ina260',haveInput=legacy&&s.ina260_valid;
+$('vr-temp-card').classList.toggle('hidden',legacy);
+document.querySelectorAll('.tps546-only').forEach(el=>el.classList.toggle('hidden',legacy));
+txt('watts-label',legacy?'Input Watts':'ASIC Watts');txt('iout-label',legacy?'Input Current':'Current');
 const asicTempTarget=Number.isFinite(num(s.fan_target_temp_c))?num(s.fan_target_temp_c):62;
 $('asic-temp-tick').style.left=pct(asicTempTarget,30,70)+'%';$('asic-temp-tick').title=`${n(asicTempTarget,0)}C target`;
 setMetric('asic-temp',asicTemp,1,{min:30,max:70,goodMin:30,goodMax:l.asic_temp_expected_max_c,
 warnHigh:l.asic_temp_expected_max_c,badHigh:l.asic_temp_max_c,text:`Target ${n(asicTempTarget,0)} C | watch ${n(l.asic_temp_expected_max_c,0)} C | stop ${n(l.asic_temp_max_c,0)} C`});
 setMetric('vr-temp',haveTps?s.tps546_temp_c:NaN,0,{min:30,max:120,goodMin:30,goodMax:l.tps546_temp_expected_max_c,
 warnHigh:l.tps546_temp_expected_max_c,badHigh:l.tps546_temp_max_c,text:`Watch ${n(l.tps546_temp_expected_max_c,0)} C | stop ${n(l.tps546_temp_max_c,0)} C`});
-setMetric('vin',haveTps?s.tps546_read_vin:NaN,2,{min:4.5,max:5.5,
+setMetric('vin',haveTps?s.tps546_read_vin:haveInput?s.input_voltage_v:NaN,2,{min:4.5,max:5.5,
 goodMin:l.input_voltage_expected_min_v,goodMax:l.input_voltage_expected_max_v,warnLow:l.input_voltage_expected_min_v,
 warnHigh:l.input_voltage_expected_max_v,badLow:l.input_voltage_min_v,badHigh:l.input_voltage_max_v,
 text:`Watch ${n(l.input_voltage_expected_min_v,2)}-${n(l.input_voltage_expected_max_v,2)} V | stop <${n(l.input_voltage_min_v,2)} or >=${n(l.input_voltage_max_v,2)} V`});
-setMetric('vout',haveTps?s.tps546_read_vout:NaN,3,{min:0.92,max:1.38,
+setMetric('vout',haveTps?s.tps546_read_vout:haveInput?s.core_adc_v:NaN,3,{min:0.92,max:1.38,
 goodMin:l.asic_voltage_expected_min_v,goodMax:l.asic_voltage_expected_max_v,warnLow:l.asic_voltage_expected_min_v,
 warnHigh:l.asic_voltage_expected_max_v,badLow:l.asic_voltage_min_v,badHigh:l.asic_voltage_max_v,
 text:`Watch ${n(l.asic_voltage_expected_min_v,3)}-${n(l.asic_voltage_expected_max_v,3)} V | stop <${n(l.asic_voltage_min_v,3)} or >=${n(l.asic_voltage_max_v,3)} V`});
+if(legacy){
+  setMetric('watts',haveInput?s.input_power_w:NaN,1,{min:0,max:50,goodMin:0,
+    goodMax:s.input_power_limit_w,badHigh:s.input_power_limit_w,text:`Input limit ${n(s.input_power_limit_w,0)} W`});
+  setMetric('iout',haveInput?s.input_current_a:NaN,2,{min:0,max:10,goodMin:0,
+    goodMax:s.input_current_limit_a,badHigh:s.input_current_limit_a,text:`Input limit ${n(s.input_current_limit_a,1)} A`});
+}else{
 setMetric('watts',haveTps?s.asic_power_watts:NaN,1,{min:10,max:50,goodMin:0,goodMax:l.power_warn_w,
 warnHigh:l.power_warn_w,badHigh:l.power_fault_w,text:`Watch ${n(l.power_warn_w,1)} W | fault ${n(l.power_fault_w,1)} W`});
 setMetric('iout',haveTps?s.tps546_read_iout:NaN,2,{min:10,max:40,goodMin:0,goodMax:l.iout_warn_a,
 warnHigh:l.iout_warn_a,badHigh:l.iout_fault_a,text:`Watch ${n(l.iout_warn_a,1)} A | fault ${n(l.iout_fault_a,1)} A`});
+}
 const fanAuto=s.fan_auto===true,fanPercent=num(s.fan_percent),fanDisabled=!fanAuto&&fanPercent<=0.5,fanNearMax=fanAuto&&fanPercent>80;
 const fanColdOff=fanAuto&&fanPercent<=0.5&&Number.isFinite(asicTemp)&&asicTemp<(asicTempTarget-1);
 setMetric('fan',s.fan_percent,0,{min:0,max:100,goodMin:fanDisabled?0:20,goodMax:100,warnLow:fanDisabled||fanColdOff?null:20,
@@ -591,7 +605,8 @@ function setIssue(s){const label=$('issue-label'),value=$('issue');let issue='',
 if(s.hardware_fault||(!s.booting&&s.asic_power_enabled===false&&s.hardware_fault_msg))issue=s.hardware_fault_msg||'hardware fault';
 else if(s.booting){name='Boot';issue=`Starting: ${s.hardware||'boot'}`}
 else if(s.setup_mode&&!s.wifi_connected){name='Setup';issue=`AP ${s.setup_ssid||'--'} at ${s.setup_ip||'--'}`}
-else if(s.wifi_connected&&s.asic_power_enabled!==false&&s.tps546_valid===false)issue='regulator not reporting';
+else if(s.wifi_connected&&s.asic_power_enabled!==false&&
+  (s.power_source==='ina260'?s.ina260_valid===false:s.tps546_valid===false))issue='power telemetry unavailable';
 else if(s.wifi_connected&&s.asic_power_enabled!==false&&s.hardware&&s.hardware!=='ready')issue=s.hardware;
 else if(s.stratum_connected&&s.payout_status==='missing'){name='Wallet';issue='Not in coinbase payout'}
 else if(s.stratum_connected&&s.payout_status==='low'){name='Wallet';issue=`Payout ${payoutInfo(s).label}`}
@@ -641,9 +656,11 @@ if(sub)sub.textContent=note||''}
 function setAsicPowerButton(s){const btn=$('oc-asic-power'),restart=$('oc-asic-restart');if(!btn)return;
 const powered=s.booting===true||s.asic_power_enabled!==false,busy=asicPowerBusy||asicRestartBusy,blocked=busy||!!s.booting||!!s.hardware_fault;
 btn.dataset.enabled=powered?'1':'0';btn.className=powered?'secondary':'primary';btn.setAttribute('aria-pressed',powered?'true':'false');
-btn.textContent=asicPowerBusy?(powered?'Turning Off...':'Turning On...'):(powered?'Turn Off':'Turn On');
-btn.title=s.hardware_fault?'Hardware fault latched':powered?'Turn ASIC off':'Turn ASIC on';btn.disabled=blocked;
-if(restart){restart.textContent=asicRestartBusy?'Restarting...':'Restart';restart.title=s.hardware_fault?'Hardware fault latched':powered?'Restart ASIC power':'ASIC is off';
+const resetOnly=s.asic_power_switch===false;txt('oc-asic-control-label',resetOnly?'ASIC Mining':'ASIC Power');
+btn.textContent=resetOnly?(asicPowerBusy?(powered?'Stopping...':'Starting...'):(powered?'Stop Mining':'Start Mining')):
+  asicPowerBusy?(powered?'Turning Off...':'Turning On...'):(powered?'Turn Off':'Turn On');
+btn.title=s.hardware_fault?'Hardware fault latched':resetOnly?'Release or hold ASIC reset':powered?'Turn ASIC off':'Turn ASIC on';btn.disabled=blocked;
+if(restart){restart.textContent=asicRestartBusy?'Restarting...':'Restart';restart.title=s.hardware_fault?'Hardware fault latched':powered?(resetOnly?'Reset ASIC':'Restart ASIC power'):'ASIC is off';
 restart.disabled=blocked||!powered}
 const fan=$('oc-asic-manage-fan');if(fan)fan.disabled=busy||!!s.booting||!!s.hardware_fault}
 function setOverclock(s){
@@ -665,17 +682,18 @@ if(Number.isFinite(valid)&&Number.isFinite(errors)){const last=calRateSamples[ca
 if(last&&(valid<last.valid||errors<last.errors))calRateSamples=[];calRateSamples.push({t:now,valid,errors});
 calRateSamples=calRateSamples.slice(-(CAL_RATE_WINDOW_SAMPLES+1));const first=calRateSamples[0];
 if(first&&calRateSamples.length>1){const mins=(now-first.t)/60000;if(mins>0){resultRate=(valid-first.valid)/mins;errRate=(errors-first.errors)/mins}}}
-const setMv=num(s.voltage_mv),readMv=s.tps546_valid?num(s.tps546_read_vout)*1000:NaN;
+const legacy=s.power_source==='ina260',readSource=legacy?'ADC':'TPS';
+const setMv=num(s.voltage_mv),readMv=s.tps546_valid?num(s.tps546_read_vout)*1000:s.ina260_valid?num(s.core_adc_v)*1000:NaN;
 const mv=Number.isFinite(readMv)&&readMv>0?readMv:setMv,temp=num(s.asic_temp_c)>0?num(s.asic_temp_c):NaN,hash=num(s.hashrate_ghs);
-const expected=num(s.expected_hashrate_ghs),fan=num(s.fan_percent),rpm=num(s.fan_rpm),jth=joulesPerTh(s.asic_power_watts,hash);
-txt('cal-voltage',Number.isFinite(setMv)?`${n(setMv,0)} mV`:'--');txt('cal-vout',Number.isFinite(readMv)?`TPS ${n(readMv,0)} mV`:'TPS --');
+const expected=num(s.expected_hashrate_ghs),fan=num(s.fan_percent),rpm=num(s.fan_rpm),jth=joulesPerTh(legacy?s.input_power_w:s.asic_power_watts,hash);
+txt('cal-voltage',Number.isFinite(setMv)?`${n(setMv,0)} mV`:'--');txt('cal-vout',Number.isFinite(readMv)?`${readSource} ${n(readMv,0)} mV`:`${readSource} --`);
 txt('cal-temp',Number.isFinite(temp)?`${n(temp,1)} C`:'--');txt('cal-error-rate',`${n(errRate,1)}/min`);txt('cal-error-total',`total ${fmt(errors)}`);
 const hr=rate(hash),eh=rate(expected);txt('cal-hash',`${hr[0]} ${hr[1]}`.trim());
 txt('cal-hash-note',eh[0]==='--'?'expected --':`expected ${eh[0]} ${eh[1]}`.trim());
 txt('cal-result-rate',Number.isFinite(jth)?`${n(jth,1)} J/TH`:'-- J/TH');txt('cal-result-total',`valid ${fmt(valid)} | ${n(resultRate,1)}/min`);
 txt('cal-fan',Number.isFinite(fan)?`${n(fan,0)}%`:'--');txt('cal-fan-note',Number.isFinite(rpm)?`RPM ${fmt(rpm)}`:'RPM --');
 calHistory.push({t:now,voltage:mv,temp,errorRate:errRate,hash});calHistory=calHistory.filter(p=>now-p.t<=180000).slice(-90);
-$('cal-voltage-line').setAttribute('points',calLine('voltage',CAL_MIN_MV,1370));$('cal-temp-line').setAttribute('points',calLine('temp',30,80));
+$('cal-voltage-line').setAttribute('points',calLine('voltage',Math.max(CAL_MIN_MV,coreTargetMinMv),1370));$('cal-temp-line').setAttribute('points',calLine('temp',30,80));
 const errMax=Math.max(1,...calHistory.map(p=>Number.isFinite(num(p.errorRate))?p.errorRate:0));$('cal-error-line').setAttribute('points',calLine('errorRate',0,errMax));
 const hashMax=Math.max(1,...calHistory.map(p=>Number.isFinite(num(p.hash))?p.hash:0));$('cal-hash-line').setAttribute('points',calLine('hash',0,hashMax));
 const live=$('cal-live-state');live.className=`pill ${s.hardware_fault?'bad':calibrationActive?'warn':'ok'}`;live.textContent=s.hardware_fault?'FAULT':calibrationActive?'RUN':'LIVE'}
@@ -991,19 +1009,21 @@ updateClockProfile(now);
 const accepted=num(now.shares_accepted);if(!Number.isFinite(accepted)||accepted<CAL_MIN_ACCEPTED_SHARES)
 throw new Error(`waiting for accepted shares (${Number.isFinite(accepted)?fmt(accepted):'--'}/${CAL_MIN_ACCEPTED_SHARES})`);
 const startMv=clockPresets.length?stockVoltage:CAL_START_MV;
+const floorMv=Math.max(CAL_MIN_MV,coreTargetMinMv);
 const initial=calibrationTune(startMv),baseline=`${initial.frequency_mhz} MHz / ${startMv} mV`;
 setCalibrationFields(startMv);setStatus('calibration-status',`${baseline}: waiting for target temp...`);await runtimeTune(initial);
 const base=await collectCalibrationSample(CAL_BASE_TIMEOUT_MS,CAL_BASE_SAMPLE_MS,`${baseline} baseline`);
 if(base.valid<1||base.effectiveRate<=0)throw new Error('no valid nonce output during baseline');
 if(base.errors>0)throw new Error('baseline has invalid ASIC results');
 let lastGood=startMv,lastGoodSample=base,trendStart=null,badRunStart=null,badStreak=0;
-for(let v=startMv-CAL_DOWN_STEP_MV;v>=CAL_MIN_MV;v-=CAL_DOWN_STEP_MV){if(calibrationAbort)throw new Error('calibration stopped');
+for(let v=Math.max(floorMv,startMv-CAL_DOWN_STEP_MV);v<startMv;v=Math.max(floorMv,v-CAL_DOWN_STEP_MV)){if(calibrationAbort)throw new Error('calibration stopped');
 setCalibrationFields(v);setStatus('calibration-status',`testing ${v} mV...`);await runtimeTune(calibrationTune(v));
 const s=await collectCalibrationSample(CAL_STEP_TIMEOUT_MS,CAL_STEP_SAMPLE_MS,`testing ${v} mV`),issue=calibrationTrendIssue(s,lastGoodSample),bad=issue!=='';
 const nextBadStreak=bad?badStreak+1:0;
 setStatus('calibration-status',`testing ${v} mV: ${bad?`${issue} ${nextBadStreak}/${CAL_TREND_STEPS}`:'ok'} (${calibrationSampleSummary(s)})`,bad?'warn':'');
 if(bad){if(badRunStart==null)badRunStart=v;badStreak=nextBadStreak;if(badStreak>=CAL_TREND_STEPS){trendStart=badRunStart;break}}
-else{badRunStart=null;badStreak=0;lastGood=v;lastGoodSample=s}}
+else{badRunStart=null;badStreak=0;lastGood=v;lastGoodSample=s}
+if(v===floorMv)break}
 let result=lastGood;if(trendStart!=null){for(let v=Math.min(startMv,trendStart+CAL_UP_STEP_MV);v<=startMv;v+=CAL_UP_STEP_MV){
 if(calibrationAbort)throw new Error('calibration stopped');setCalibrationFields(v);
 setStatus('calibration-status',`recovering at ${v} mV...`);await runtimeTune(calibrationTune(v));
@@ -1012,7 +1032,7 @@ setStatus('calibration-status',`recovering ${v} mV: ${issue||'ok'} (${calibratio
 const safeResult=Math.min(1370,result+CAL_SAFETY_MV);setCalibrationFields(safeResult);await runtimeTune(calibrationTune(safeResult));
 try{setCalibrationTelemetry(await statusJson())}catch(_){}
 setCalibrationResult(safeResult);await runtimeTune(original);applyTuneFields(original);setVoltageOffset(calibrationOffsetMv);syncPreset();const off=calibrationOffsetMv;
-const resultReason=trendStart==null?`reached ${CAL_MIN_MV} mV floor cleanly`:'performance recovered';setStatus('calibration-status',
+const resultReason=trendStart==null?`reached the calibration floor`:'performance recovered';setStatus('calibration-status',
 `OC voltage ${safeResult} mV (${off>=0?'+':''}${off} mV offset, +10 mV safety); ${resultReason}; restored previous tune; Save Calibration to keep`,'ok');
 const live=$('cal-live-state');live.className='pill ok';live.textContent='DONE';setStatus('overclock-status','Calibration complete; restored previous tune','ok',true);}
 catch(e){try{await runtimeTune(original)}catch(_){}applyTuneFields(original);setVoltageOffset(originalOffset);syncPreset();
@@ -1139,7 +1159,8 @@ const pi=multiPool?{label:'Per-pool',cls:''}:payoutInfo(s);txt('payout',pi.label
 setPayoutPanel(s);
 const ns=nonceErrorStats(s);txt('nonce-error-rate',ns.pct);txt('hash-lost',ns.lost);
 txt('expected-hashrate',expectedHashValue(s));
-const efficiency=num(s.asic_efficiency_j_per_th),jth=Number.isFinite(efficiency)&&efficiency>0?efficiency:joulesPerTh(s.asic_power_watts,s.hashrate_ghs);
+const efficiency=num(s.asic_efficiency_j_per_th),jth=Number.isFinite(efficiency)&&efficiency>0?efficiency:
+  joulesPerTh(s.power_source==='ina260'?s.input_power_w:s.asic_power_watts,s.hashrate_ghs);
 txt('asic-efficiency',Number.isFinite(jth)?`${n(jth,1)} J/TH`:'--');
 txt('domain-hashrate',domainHashText(s));
 setDomainGrid(s);

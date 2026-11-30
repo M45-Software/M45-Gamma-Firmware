@@ -44,7 +44,7 @@ _Static_assert(sizeof(((status_handler_scratch_t *)0)->hardware_fault_msg) >=
                2 * M45_FAULT_MESSAGE_MAX + 1, "fault JSON escape capacity");
 _Static_assert(CLOCK_PRESETS_JSON_SIZE >= 2 * (3 + 6 * M45_ASIC_CLOCK_PRESET_MAX),
                "clock preset JSON capacity");
-_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 96),
+_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 384),
                "status response needs headroom for fault diagnostics");
 
 static void format_clock_presets_json(char dest[CLOCK_PRESETS_JSON_SIZE])
@@ -234,7 +234,11 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
     bitaxe_gamma602_safety_limits_t *limits = &scratch->limits;
     bitaxe_gamma602_auto_clock_status_t *auto_clock = &scratch->auto_clock;
     stratum_minimal_get_stats(stats);
-    const bool have_power = bitaxe_gamma602_power_snapshot(power);
+    const DeviceConfig *board = &context->state->DEVICE_CONFIG;
+    const bool input_meter = board->power == M45_POWER_DS4432U_INA260;
+    const bool valid_power = bitaxe_gamma602_power_snapshot(power);
+    const bool have_power = valid_power && !power->input_meter;
+    const bool have_input = valid_power && power->input_meter;
     const float asic_power_watts = have_power ? power->read_vout * power->read_iout : 0.0f;
     const double asic_efficiency_j_per_th =
         asic_power_watts > 0.0f && stats->measured_hashrate_ghs > 0.0
@@ -481,6 +485,16 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"tps546_model\":\"%s\","
                  "\"asic_power_watts\":%.2f,"
                  "\"asic_efficiency_j_per_th\":%.2f,"
+                 "\"power_source\":\"%s\","
+                 "\"ina260_valid\":%s,"
+                 "\"input_voltage_v\":%.3f,"
+                 "\"input_current_a\":%.3f,"
+                 "\"input_power_w\":%.2f,"
+                 "\"input_power_limit_w\":%u,"
+                 "\"input_current_limit_a\":%.2f,"
+                 "\"core_adc_v\":%.3f,"
+                 "\"core_target_min_mv\":%u,"
+                 "\"asic_power_switch\":%s,"
                  "\"power_fault\":%u,"
                  "\"hardware_fault\":%s,"
                  "\"hardware_fault_msg\":\"%s\","
@@ -596,7 +610,16 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  have_power ? power->read_vin : 0.0f, have_power ? power->read_iout : 0.0f,
                  have_power ? power->read_temp_c : 0, scratch->tps546_model,
                  asic_power_watts,
-                 asic_efficiency_j_per_th, context->state->SYSTEM_MODULE.power_fault,
+                 asic_efficiency_j_per_th,
+                 input_meter ? "ina260" : "tps546",
+                 have_input ? "true" : "false", have_input ? power->read_vin : 0.0f,
+                 have_input ? power->input_current_a : 0.0f,
+                 have_input ? power->input_power_w : 0.0f,
+                 (unsigned)board->input_power_limit_w,
+                 input_meter ? (float)board->input_power_limit_w / board->family.nominal_input_volts : 0.0f,
+                 have_input ? power->read_vout : 0.0f, (unsigned)m45_config_min_core_target_mv(),
+                 !input_meter || board->asic_enable ? "true" : "false",
+                 context->state->SYSTEM_MODULE.power_fault,
                  context->state->SYSTEM_MODULE.hardware_fault ? "true" : "false",
                  scratch->hardware_fault_msg,
                  unsupported_board ? "true" : "false",

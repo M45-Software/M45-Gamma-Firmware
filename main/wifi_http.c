@@ -3465,10 +3465,12 @@ static void espminer_collect_snapshot(espminer_api_snapshot_t *snapshot)
 
     if (snapshot->have_power) {
         snapshot->input_voltage_mv = (double)snapshot->power.read_vin * 1000.0;
-        snapshot->output_current_ma = (double)snapshot->power.read_iout * 1000.0;
+        snapshot->output_current_ma = (snapshot->power.input_meter
+            ? snapshot->power.input_current_a : snapshot->power.read_iout) * 1000.0;
         snapshot->core_voltage_mv = (double)snapshot->power.read_vout * 1000.0;
-        snapshot->asic_power_watts =
-            (double)snapshot->power.read_vout * (double)snapshot->power.read_iout;
+        snapshot->asic_power_watts = snapshot->power.input_meter
+            ? snapshot->power.input_power_w
+            : (double)snapshot->power.read_vout * (double)snapshot->power.read_iout;
     } else if (g_state != NULL) {
         snapshot->input_voltage_mv =
             (double)g_state->POWER_MANAGEMENT_MODULE.voltage * 1000.0;

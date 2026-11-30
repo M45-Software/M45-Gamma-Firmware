@@ -29,6 +29,8 @@ typedef unsigned TickType_t;
 #define ESP_RETURN_ON_ERROR(call, ...) do { esp_err_t e_ = (call); if (e_ != ESP_OK) return e_; } while (0)
 
 typedef struct GlobalState GlobalState;
+enum { M45_POWER_TPS546, M45_POWER_DS4432U_INA260 };
+typedef struct { unsigned power; } DeviceConfig;
 typedef struct {
     uint8_t (*init)(GlobalState *);
     int (*set_max_baud)(void);
@@ -36,6 +38,7 @@ typedef struct {
 } TestAsicDriver;
 
 struct GlobalState {
+    DeviceConfig DEVICE_CONFIG;
     const TestAsicDriver *asic_driver;
     struct { bool hardware_fault; unsigned power_fault; char hardware_fault_msg[1024]; } SYSTEM_MODULE;
     struct { void *active_jobs; } ASIC_TASK_MODULE;
@@ -47,21 +50,24 @@ typedef struct { bool overclock_enabled, asic_voltage_temp_compensation_enabled;
 static const m45_config_t config = {.safety_asic_temp_max_c = 69};
 static TickType_t tick, off_tick, g_asic_temp_grace_until, g_domain_reboot_grace_until;
 static int64_t g_asic_temp_unavailable_since_us;
-static bool g_regulator_enabled, g_tps546_ready, off_recorded;
+static bool g_regulator_enabled, g_tps546_ready, g_legacy_power_ready, off_recorded;
 static bool work_paused;
 static uint16_t g_commanded_voltage_mv;
 static uint8_t g_chip_count;
 static char status[64];
 static unsigned records, shutdowns, attempts, serial_inits, detections, baud_changes, flushes;
-static unsigned tps_inits, reset_pulses;
+static unsigned tps_inits, reset_pulses, legacy_step, legacy_disables;
 static unsigned pauses, resumes, locks;
 static unsigned validation_calls, safety_validation;
 static TickType_t idle_wait_ticks;
 static float measured_temp;
 typedef struct { unsigned valid; } TPS546_StatusSnapshot;
+typedef struct { unsigned valid; } m45_legacy_power_sample_t;
+enum { LEGACY_SUPPLY_CHECK };
 static char last_record[1024];
 static char first_record[1024];
-enum failure { NONE, NO_CHIP, SERIAL, BAUD, TPS_INIT, RESET, FAN_INIT, FAN_START, TPS_SET, MONITOR };
+enum failure { NONE, NO_CHIP, SERIAL, BAUD, TPS_INIT, RESET, FAN_INIT, FAN_START, TPS_SET,
+               MONITOR, LEGACY_SUPPLY };
 static enum failure failing;
 static int failures_left;
 
@@ -117,6 +123,33 @@ static void safety_shutdownf(GlobalState *s, const char *fmt, ...) {
     s->SYSTEM_MODULE.hardware_fault = true; s->SYSTEM_MODULE.power_fault = 1;
     s->ASIC_initalized = false; shutdown_regulator(s, s->SYSTEM_MODULE.hardware_fault_msg);
 }
+static esp_err_t m45_legacy_power_init(void) {
+    assert(++legacy_step == 1);
+    return ESP_OK;
+}
+static esp_err_t capture_legacy_power(GlobalState *s, m45_legacy_power_sample_t *sample,
+                                     int mode, const m45_config_t *c) {
+    (void)sample; (void)c;
+    assert(mode == LEGACY_SUPPLY_CHECK && ++legacy_step == 2 && !g_regulator_enabled);
+    if (fail(LEGACY_SUPPLY)) {
+        safety_shutdownf(s, "INA260 supply check failed");
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+static esp_err_t m45_legacy_power_set_voltage(float volts) {
+    assert(volts > 1.0f && ++legacy_step == 3 && !g_regulator_enabled);
+    return ESP_OK;
+}
+static esp_err_t m45_legacy_power_enable(const DeviceConfig *board) {
+    assert(board->power == M45_POWER_DS4432U_INA260 && ++legacy_step == 4);
+    return ESP_OK;
+}
+static esp_err_t m45_legacy_power_disable(const DeviceConfig *board) {
+    assert(board->power == M45_POWER_DS4432U_INA260);
+    ++legacy_disables;
+    return ESP_OK;
+}
 static esp_err_t TPS546_snapshot_status(TPS546_StatusSnapshot *s) { s->valid = 1; return ESP_OK; }
 static esp_err_t fail_regulator_safety(GlobalState *s, const TPS546_StatusSnapshot *p, const char *msg) {
     (void)p; safety_shutdownf(s, "%s", msg); return ESP_FAIL;
@@ -130,6 +163,9 @@ static esp_err_t TPS546_set_vout(float volts) {
 }
 static esp_err_t wait_for_regulator_after_enable(GlobalState *s, float volts) {
     (void)volts; ++validation_calls;
+    if (s->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260) {
+        assert(g_regulator_enabled && legacy_step == 4);
+    }
     if (safety_validation == validation_calls) {
         s->SYSTEM_MODULE.hardware_fault = true; s->SYSTEM_MODULE.power_fault = 1;
         strlcpy(s->SYSTEM_MODULE.hardware_fault_msg, "TPS safety fault", sizeof(s->SYSTEM_MODULE.hardware_fault_msg));
@@ -174,6 +210,7 @@ static void reset(enum failure kind, int count) {
     state = (GlobalState){.asic_driver = &test_driver,
                           .ASIC_TASK_MODULE.active_jobs = &state, .valid_jobs = &state};
     tick = off_tick = 0; g_regulator_enabled = g_tps546_ready = off_recorded = false;
+    g_legacy_power_ready = false; legacy_step = legacy_disables = 0;
     work_paused = false;
     g_chip_count = g_commanded_voltage_mv = 0;
     records = shutdowns = attempts = serial_inits = detections = baud_changes = flushes = 0;
@@ -260,6 +297,19 @@ int main(void) {
     assert(bitaxe_gamma602_set_asic_power(&state, true, true) == ESP_FAIL);
     assert(tps_inits == 0 && !g_regulator_enabled && !strcmp(status, "asic off"));
     assert(strstr(state.SYSTEM_MODULE.hardware_fault_msg, "fan start failed"));
+
+    reset(NONE, 0);
+    state.DEVICE_CONFIG.power = M45_POWER_DS4432U_INA260;
+    assert(bitaxe_gamma602_set_asic_power(&state, true, true) == ESP_OK);
+    assert(legacy_step == 4 && legacy_disables == 0 && tps_inits == 0 && validation_calls == 2);
+    assert(state.ASIC_initalized && g_regulator_enabled);
+    assert(bitaxe_gamma602_set_asic_power(&state, false, true) == ESP_OK);
+    assert(legacy_disables == 1 && !state.ASIC_initalized && !g_regulator_enabled);
+    reset(LEGACY_SUPPLY, 1);
+    state.DEVICE_CONFIG.power = M45_POWER_DS4432U_INA260;
+    assert(bitaxe_gamma602_set_asic_power(&state, true, true) == ESP_FAIL);
+    assert(legacy_step == 2 && tps_inits == 0 && detections == 0 && state.SYSTEM_MODULE.hardware_fault);
+    assert(!g_regulator_enabled && strstr(state.SYSTEM_MODULE.hardware_fault_msg, "INA260 supply check"));
 
     puts("Hardware startup/error lifecycle tests passed");
 }

@@ -466,10 +466,17 @@ esp_err_t bitaxe_fan_force_max_if_allowed(GlobalState *state, const char *reason
     return ESP_OK;
 }
 
-esp_err_t bitaxe_fan_read_asic_temp_c(float *temp_c)
+esp_err_t bitaxe_fan_read_asic_temp_c(const GlobalState *state, float *temp_c)
 {
     uint8_t temp_msb = 0;
     uint8_t temp_lsb = 0;
+
+    if (state->DEVICE_CONFIG.emc_internal_temp) {
+        ESP_RETURN_ON_ERROR(emc2101_read_byte(EMC2101_INTERNAL_TEMP, &temp_msb), TAG,
+                            "EMC2101 internal temperature read failed");
+        *temp_c = temp_msb;
+        return ESP_OK;
+    }
 
     ESP_RETURN_ON_ERROR(emc2101_read_byte(EMC2101_EXTERNAL_TEMP_MSB, &temp_msb), TAG,
                         "EMC2101 external temp MSB read failed");

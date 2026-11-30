@@ -10,12 +10,15 @@
 
 typedef struct {
     bool valid;
+    bool input_meter;
     uint16_t status_word;
     uint8_t operation;
     float vout_command;
     float read_vout;
     float read_vin;
     float read_iout;
+    float input_current_a;
+    float input_power_w;
     int read_temp_c;
 } bitaxe_gamma602_power_snapshot_t;
 

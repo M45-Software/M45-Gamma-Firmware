@@ -58,7 +58,7 @@ const stopped = {asic_power_enabled: false, asic_ready: false, booting: false,
 test('board profiles supply stock tuning, calibration, and voltage input precision', () => {
   for (const profile of [
     {clock: 400, voltage: 1150, presets: [350, 375, 380, 400, 410], step: '5'},
-    {clock: 490, voltage: 1166, presets: [400, 425, 450, 475, 485, 490, 500, 525, 550, 575], step: '1'},
+    {clock: 490, voltage: 1166, presets: [400, 425, 450, 475, 485, 490, 500, 525, 550, 575], step: '1', minCore: 990},
   ]) {
     const select = {
       options: [],
@@ -69,7 +69,7 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
     const context = vm.createContext({
       $: () => select, document: {createElement: () => ({})},
       txt: (id, value) => { labels[id] = value; },
-      CAL_TARGET_TEMP_C: 61, syncPreset() {}, syncOverclockEnabled() {},
+      CAL_TARGET_TEMP_C: 61, CAL_MIN_MV: 750, syncPreset() {}, syncOverclockEnabled() {},
     });
     vm.runInContext(section('const MAX_FREQUENCY=', 'const AUTO_CLOCK_MAX_WATTS_DEFAULT=') +
       section('function clamp(', 'function presetParts(') +
@@ -80,13 +80,15 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
     assert.equal(context.calibrationTune(1200).frequency_mhz, 600);
     context.updateClockProfile({
       stock_frequency_mhz: profile.clock, stock_voltage_mv: profile.voltage,
-      clock_presets_mhz: profile.presets,
+      clock_presets_mhz: profile.presets, core_target_min_mv: profile.minCore,
     });
     assert.deepEqual(select.options.map(option => option.value),
       [`${profile.clock},${profile.voltage}`, 'custom',
         ...profile.presets.filter(frequency => frequency !== profile.clock)
           .map(frequency => `${frequency},${profile.voltage}`)]);
     assert.equal(select.step, profile.step);
+    assert.equal(select.min, profile.minCore || 700);
+    assert.equal(labels['calibration-floor'], profile.minCore || 750);
     assert.equal(context.calibrationTune(profile.voltage).frequency_mhz, profile.clock);
     assert.equal(labels['calibration-clock'], `${profile.clock} MHz / 61 C`);
     assert.ok(labels['oc-preset-warning'].includes(`${profile.presets.at(-1)} MHz`));
@@ -101,6 +103,14 @@ test('failed ASIC startup shows the reason and permits a manual retry', () => {
   assert.equal(ui.get('fault-reasons').children[0].textContent, stopped.hardware_fault_msg);
   assert.equal(ui.get('oc-asic-power').disabled, false);
   assert.equal(ui.get('oc-asic-power').textContent, 'Turn On');
+});
+
+test('board 204 exposes start and stop mining controls', () => {
+  const ui = dashboard();
+  ui.status({...stopped, asic_power_switch: false});
+  assert.equal(ui.get('oc-asic-power').textContent, 'Start Mining');
+  ui.status({...stopped, asic_power_switch: false, asic_power_enabled: true, asic_ready: true});
+  assert.equal(ui.get('oc-asic-power').textContent, 'Stop Mining');
 });
 
 test('startup hides the terminal banner, successful startup and manual off stay clear', () => {

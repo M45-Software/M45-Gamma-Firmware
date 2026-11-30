@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define M45_ASIC_CLOCK_PRESET_MAX 16
+#define M45_LEGACY_CORE_MIN_MV 990
 
 typedef enum {
     M45_ASIC_BM1397,
@@ -68,6 +69,7 @@ typedef struct {
     uint8_t emc_beta_compensation;
     int8_t temp_offset;
     uint16_t power_consumption_target;
+    uint8_t input_power_limit_w;
 } DeviceConfig;
 
 const DeviceConfig *m45_board_profile_find(const char *board_version);

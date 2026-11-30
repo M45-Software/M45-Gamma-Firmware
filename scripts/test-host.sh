@@ -7,6 +7,7 @@ for test_script in \
     tests/run-asic-temperature.py \
     tests/run-hardware-startup.py \
     tests/run-tps-read-retry.py \
+    tests/run-legacy-power.py \
     tests/run-telemetry-extrema-store.py \
     tests/run-asic-rx-quiesce.py \
     tests/run-bm136x.py \

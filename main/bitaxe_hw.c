@@ -22,6 +22,7 @@
 #include "m45_auto_clock_voltage.h"
 #include "m45_fault_log.h"
 #include "m45_fault_context.h"
+#include "m45_legacy_power.h"
 #include "m45_telemetry_extrema_store.h"
 #include "mining.h"
 #include "asic_serial.h"
@@ -83,6 +84,7 @@ static bool g_i2c_ready = false;
 static bool g_power_monitor_started = false;
 static bool g_regulator_enabled = false;
 static bool g_tps546_ready = false;
+static bool g_legacy_power_ready = false;
 static bool g_asic_power_off_recorded = false;
 static TickType_t g_asic_power_off_tick;
 static portMUX_TYPE g_asic_power_off_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -347,9 +349,9 @@ static void remember_fault_asic_temperature(float temp_c)
     portEXIT_CRITICAL(&g_power_snapshot_lock);
 }
 
-static void store_power_snapshot(const TPS546_StatusSnapshot *snapshot)
+static bitaxe_gamma602_power_snapshot_t compact_tps_sample(const TPS546_StatusSnapshot *snapshot)
 {
-    const bitaxe_gamma602_power_snapshot_t compact = {
+    return (bitaxe_gamma602_power_snapshot_t){
         .valid = true,
         .status_word = snapshot->status_word,
         .operation = snapshot->operation,
@@ -359,10 +361,19 @@ static void store_power_snapshot(const TPS546_StatusSnapshot *snapshot)
         .read_iout = snapshot->read_iout,
         .read_temp_c = snapshot->read_temp1,
     };
+}
 
+static void store_power_sample(const bitaxe_gamma602_power_snapshot_t *sample)
+{
     portENTER_CRITICAL(&g_power_snapshot_lock);
-    g_power_snapshot = compact;
+    g_power_snapshot = *sample;
     portEXIT_CRITICAL(&g_power_snapshot_lock);
+}
+
+static void store_power_snapshot(const TPS546_StatusSnapshot *snapshot)
+{
+    const bitaxe_gamma602_power_snapshot_t compact = compact_tps_sample(snapshot);
+    store_power_sample(&compact);
 }
 
 static void clear_power_snapshot(void)
@@ -672,8 +683,8 @@ static uint16_t auto_clock_base_voltage_mv(uint16_t frequency_mhz,
     }
 
     base_mv += voltage_offset_mv;
-    if (base_mv < 500) {
-        return 500;
+    if (base_mv < m45_config_min_core_target_mv()) {
+        return m45_config_min_core_target_mv();
     }
     if (base_mv > 1370) {
         return 1370;
@@ -885,7 +896,8 @@ static void update_power_average(const TPS546_StatusSnapshot *raw, TPS546_Status
 
 static esp_err_t shutdown_regulator(GlobalState *state, const char *reason)
 {
-    ESP_LOGE(TAG, "%s; turning TPS546 output off", reason);
+    const bool legacy = state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260;
+    ESP_LOGE(TAG, "%s; stopping ASIC", reason);
     set_hw_status("regulator shutdown");
     g_regulator_enabled = false;
     g_commanded_voltage_mv = 0;
@@ -899,6 +911,12 @@ static esp_err_t shutdown_regulator(GlobalState *state, const char *reason)
                  esp_err_to_name(reset_err));
     }
 
+    if (legacy) {
+        const esp_err_t disable_err = m45_legacy_power_disable(&state->DEVICE_CONFIG);
+        record_asic_power_off();
+        bitaxe_fan_force_max_if_allowed(state, reason);
+        return disable_err != ESP_OK ? disable_err : reset_err;
+    }
     // Stop the ASIC before any I2C access, which can wait for bus retries.
     bitaxe_fan_force_max_if_allowed(state, reason);
 
@@ -1126,7 +1144,7 @@ static esp_err_t unavailable_asic_temperature(GlobalState *state, float temp_c)
 
 static esp_err_t update_asic_temperature(GlobalState *state, float *temp_c)
 {
-    esp_err_t err = bitaxe_fan_read_asic_temp_c(temp_c);
+    esp_err_t err = bitaxe_fan_read_asic_temp_c(state, temp_c);
     if (err != ESP_OK) {
         if (domain_reboot_recovery_pending()) {
             ESP_LOGW(TAG,
@@ -1195,7 +1213,7 @@ static bool read_asic_temp_for_voltage(GlobalState *state, float *temp_c)
     }
 
     float raw_temp_c = 0.0f;
-    if (bitaxe_fan_read_asic_temp_c(&raw_temp_c) != ESP_OK) {
+    if (bitaxe_fan_read_asic_temp_c(state, &raw_temp_c) != ESP_OK) {
         *temp_c = 0.0f;
         return false;
     }
@@ -1243,8 +1261,8 @@ static esp_err_t apply_temperature_voltage_compensation(GlobalState *state, floa
 
 static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
                                           float control_temp_c,
-                                          const TPS546_StatusSnapshot *snapshot,
-                                          const TPS546_StatusSnapshot *raw_snapshot)
+                                          const bitaxe_gamma602_power_snapshot_t *snapshot,
+                                          float raw_vin)
 {
     const m45_config_t active_config = *m45_config_get();
     const m45_config_t *config = &active_config;
@@ -1256,8 +1274,7 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
         current_auto_clock_voltage_mv(config, asic_temp_c);
     if (!config->auto_clock_enabled || !active || state->SYSTEM_MODULE.hardware_fault ||
         !isfinite(asic_temp_c) || asic_temp_c <= 0.0f ||
-        !isfinite(control_temp_c) || control_temp_c <= 0.0f || snapshot == NULL ||
-        raw_snapshot == NULL) {
+        !isfinite(control_temp_c) || control_temp_c <= 0.0f || snapshot == NULL) {
         memset(&g_auto_clock_voltage, 0, sizeof(g_auto_clock_voltage));
         g_auto_clock_up_dwell_ticks = 0;
         g_auto_clock_down_dwell_ticks = 0;
@@ -1272,19 +1289,21 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
     // Check raw VIN every monitor pass, before either the startup gate or the
     // five-second thermal-control cadence. The lower of raw/averaged VIN wins.
     const m45_auto_clock_voltage_result_t voltage = m45_auto_clock_voltage_update(
-        &g_auto_clock_voltage, raw_snapshot->read_vin, snapshot->read_vin,
+        &g_auto_clock_voltage, raw_vin, snapshot->read_vin,
         config->safety_input_voltage_min_mv / 1000.0f,
         config->safety_input_voltage_expected_min_mv / 1000.0f,
         (uint64_t)esp_timer_get_time() / 1000ULL);
     char voltage_reason[96] = "";
+    const char *vin_source = snapshot->input_meter ? "INA260" : "TPS";
     if (voltage.limited) {
         g_auto_clock_up_dwell_ticks = 0;
         if (voltage.valid) {
             snprintf(voltage_reason, sizeof(voltage_reason),
-                     "TPS VIN %.3fV; guard %.3fV; resume >= %.3fV for 5s",
-                     voltage.vin, voltage.guard_v, voltage.resume_v);
+                     "%s VIN %.3fV; guard %.3fV; resume >= %.3fV for 5s",
+                     vin_source, voltage.vin, voltage.guard_v, voltage.resume_v);
         } else {
-            snprintf(voltage_reason, sizeof(voltage_reason), "TPS VIN unavailable; holding clock/voltage");
+            snprintf(voltage_reason, sizeof(voltage_reason),
+                     "%s VIN unavailable; holding clock/voltage", vin_source);
         }
     }
     // Publish promptly even between control ticks; never hide VIN behind an
@@ -1321,8 +1340,9 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
     const float v_now = snapshot->read_vout > 0.0f
                             ? snapshot->read_vout
                             : (float)current_voltage_mv / 1000.0f;
-    const float i_now = snapshot->read_iout;
-    const float p_now = v_now * i_now;
+    const bool input_meter = snapshot->input_meter;
+    const float i_now = input_meter ? snapshot->input_current_a : snapshot->read_iout;
+    const float p_now = input_meter ? snapshot->input_power_w : v_now * i_now;
     const float mhz_now = state->POWER_MANAGEMENT_MODULE.actual_frequency > 0.0f
                               ? state->POWER_MANAGEMENT_MODULE.actual_frequency
                               : (float)current_frequency_mhz;
@@ -1343,15 +1363,21 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
         fmaxf(1.0f, p_now + ((target_temp_c - AUTO_CLOCK_TEMP_SAFETY_MARGIN_C -
                               control_temp_c) /
                              AUTO_CLOCK_THERMAL_R_C_PER_W));
-    const bool max_power_enabled = config->auto_clock_max_watts_enabled;
-    const float max_power_w =
-        max_power_enabled
+    const bool max_power_enabled = config->auto_clock_max_watts_enabled || input_meter;
+    float max_power_w =
+        config->auto_clock_max_watts_enabled
             ? (float)m45_config_effective_auto_clock_max_watts(config)
             : FLT_MAX;
+    if (input_meter) {
+        max_power_w = fminf(max_power_w, state->DEVICE_CONFIG.input_power_limit_w);
+    }
     const uint8_t current_index = auto_clock_index_for_frequency(current_frequency_mhz);
-    const float current_ceiling_a = auto_clock_upshift_current_ceiling_a(config);
-    const float vr_temp_c = (float)snapshot->read_temp1;
-    const float vr_temp_ceiling_c = auto_clock_upshift_vr_temp_ceiling_c(config);
+    const float current_ceiling_a = input_meter
+        ? (float)state->DEVICE_CONFIG.input_power_limit_w /
+              state->DEVICE_CONFIG.family.nominal_input_volts
+        : auto_clock_upshift_current_ceiling_a(config);
+    const float vr_temp_c = (float)snapshot->read_temp_c;
+    const float vr_temp_ceiling_c = input_meter ? 0.0f : auto_clock_upshift_vr_temp_ceiling_c(config);
     const bool current_near_limit =
         current_ceiling_a > 0.0f && i_now >= current_ceiling_a;
     const bool vr_temp_near_limit =
@@ -1396,7 +1422,8 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
         const float voltage_ratio = ((float)candidate_voltage_mv / 1000.0f) / v_now;
         const float p_est = p_now * frequency_ratio * voltage_ratio * voltage_ratio;
         const bool upshift_candidate = i > current_index;
-        const float candidate_v = (float)candidate_voltage_mv / 1000.0f;
+        const float candidate_v = input_meter ? snapshot->read_vin
+                                              : (float)candidate_voltage_mv / 1000.0f;
         const float i_est = candidate_v > 0.0f ? p_est / candidate_v : 0.0f;
         if (!isfinite(p_est) || !isfinite(i_est) || p_est <= 0.0f ||
             i_est <= 0.0f) {
@@ -1978,8 +2005,128 @@ static esp_err_t capture_power_snapshot(GlobalState *state,
     }
 }
 
+typedef enum {
+    LEGACY_SUPPLY_CHECK,
+    LEGACY_CORE_SETTLING,
+    LEGACY_RUNNING,
+} legacy_power_stage_t;
+
+static esp_err_t capture_legacy_power(GlobalState *state, m45_legacy_power_sample_t *sample,
+                                     legacy_power_stage_t stage, const m45_config_t *config)
+{
+    const float power_limit = state->DEVICE_CONFIG.input_power_limit_w;
+    const float current_limit = power_limit / state->DEVICE_CONFIG.family.nominal_input_volts;
+    const int64_t deadline = esp_timer_get_time() + INT64_C(5000000);
+    bool retrying = false;
+    do {
+        const esp_err_t err = m45_legacy_power_sample(sample);
+        if ((sample->valid & M45_LEGACY_VIN) != 0) {
+            portENTER_CRITICAL(&g_power_snapshot_lock);
+            m45_telemetry_extrema_vin(&g_telemetry_extrema, sample->vin_v);
+            portEXIT_CRITICAL(&g_power_snapshot_lock);
+            if (sample->vin_v < config->safety_input_voltage_min_mv / 1000.0f ||
+                sample->vin_v >= config->safety_input_voltage_max_mv / 1000.0f) {
+                safety_shutdownf(state, "INA260 VIN %.3fV outside %u–%u mV",
+                                 sample->vin_v, config->safety_input_voltage_min_mv,
+                                 config->safety_input_voltage_max_mv);
+                return ESP_FAIL;
+            }
+        }
+        if ((sample->valid & M45_LEGACY_CURRENT) != 0 &&
+            sample->input_current_a > current_limit) {
+            safety_shutdownf(state, "INA260 input current %.3fA > %.3fA",
+                             sample->input_current_a, current_limit);
+            return ESP_FAIL;
+        }
+        if ((sample->valid & M45_LEGACY_POWER) != 0 && sample->input_power_w > power_limit) {
+            safety_shutdownf(state, "INA260 input power %.2fW > %.2fW",
+                             sample->input_power_w, power_limit);
+            return ESP_FAIL;
+        }
+        if (stage != LEGACY_SUPPLY_CHECK && (sample->valid & M45_LEGACY_VCORE) != 0 &&
+            (sample->core_v >= config->safety_asic_voltage_max_mv / 1000.0f ||
+             (stage == LEGACY_RUNNING &&
+              sample->core_v < config->safety_asic_voltage_min_mv / 1000.0f))) {
+            safety_shutdownf(state, "ASIC ADC core voltage %.3fV outside %u–%u mV",
+                             sample->core_v, config->safety_asic_voltage_min_mv,
+                             config->safety_asic_voltage_max_mv);
+            return ESP_FAIL;
+        }
+        if (err == ESP_OK) {
+            if (retrying) {
+                bitaxe_gamma602_log_read_retry(state, "INA260 and ASIC ADC reads recovered");
+            }
+            return ESP_OK;
+        }
+        if (!retrying) {
+            bitaxe_gamma602_log_read_retry(state, "INA260 or ASIC ADC read failed; retrying reads");
+            retrying = true;
+        }
+        const int64_t remaining_ms = (deadline - esp_timer_get_time()) / 1000;
+        if (remaining_ms <= 0) {
+            break;
+        }
+        const unsigned delay_ms = remaining_ms < 100 ? (unsigned)remaining_ms : 100;
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    } while (esp_timer_get_time() < deadline);
+    safety_shutdownf(state, "INA260 or ASIC ADC read unavailable for 5000ms (valid fields 0x%x)",
+                     sample->valid);
+    return ESP_FAIL;
+}
+
+static bitaxe_gamma602_power_snapshot_t publish_legacy_power(GlobalState *state,
+                                                           const m45_legacy_power_sample_t *sample,
+                                                           float command)
+{
+    const bitaxe_gamma602_power_snapshot_t reading = {
+        .valid = true,
+        .input_meter = true,
+        .read_vin = sample->vin_v,
+        .read_vout = sample->core_v,
+        .input_current_a = sample->input_current_a,
+        .input_power_w = sample->input_power_w,
+        .vout_command = command,
+    };
+    remember_fault_operating_settings(state);
+    state->POWER_MANAGEMENT_MODULE.voltage = sample->vin_v;
+    state->POWER_MANAGEMENT_MODULE.current = sample->input_current_a;
+    state->POWER_MANAGEMENT_MODULE.core_voltage = sample->core_v;
+    state->POWER_MANAGEMENT_MODULE.power = sample->input_power_w;
+    state->POWER_MANAGEMENT_MODULE.vr_temp = 0.0f;
+    store_power_sample(&reading);
+    return reading;
+}
+
+static esp_err_t wait_for_legacy_core_voltage(GlobalState *state, float target_vout,
+                                             const m45_config_t *config)
+{
+    const TickType_t start = xTaskGetTickCount();
+    vTaskDelay(pdMS_TO_TICKS(TPS546_OUTPUT_SETTLE_INITIAL_MS));
+    while (true) {
+        m45_legacy_power_sample_t sample;
+        const esp_err_t err = capture_legacy_power(state, &sample, LEGACY_CORE_SETTLING, config);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (sample.core_v >= config->safety_asic_voltage_min_mv / 1000.0f &&
+            fabsf(sample.core_v - target_vout) <= TPS546_VOUT_TOLERANCE_VOLTS) {
+            publish_legacy_power(state, &sample, target_vout);
+            return ESP_OK;
+        }
+        if ((xTaskGetTickCount() - start) >= pdMS_TO_TICKS(TPS546_OUTPUT_SETTLE_TIMEOUT_MS)) {
+            safety_shutdownf(state, "ASIC ADC core voltage %.3fV did not reach %.3fV",
+                             sample.core_v, target_vout);
+            return ESP_FAIL;
+        }
+        vTaskDelay(pdMS_TO_TICKS(TPS546_OUTPUT_SETTLE_POLL_MS));
+    }
+}
+
 static esp_err_t wait_for_regulator_after_enable(GlobalState *state, float target_vout)
 {
+    if (state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260) {
+        return wait_for_legacy_core_voltage(state, target_vout, m45_config_get());
+    }
     const TickType_t started = xTaskGetTickCount();
     const TickType_t timeout_ticks = pdMS_TO_TICKS(TPS546_OUTPUT_SETTLE_TIMEOUT_MS);
 
@@ -2038,28 +2185,42 @@ static void power_monitor_task(void *arg)
             continue;
         }
 
-        TPS546_StatusSnapshot snapshot;
-        esp_err_t err = capture_power_snapshot(state, &snapshot, false);
-        if (err != ESP_OK) {
-            give_asic_transition_lock();
-            continue;
-        }
+        bitaxe_gamma602_power_snapshot_t control_sample;
+        float raw_vin;
+        if (state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260) {
+            m45_legacy_power_sample_t sample;
+            if (capture_legacy_power(state, &sample, LEGACY_RUNNING, m45_config_get()) != ESP_OK) {
+                give_asic_transition_lock();
+                continue;
+            }
+            control_sample = publish_legacy_power(state, &sample, g_commanded_voltage_mv / 1000.0f);
+            raw_vin = sample.vin_v;
+        } else {
+            TPS546_StatusSnapshot snapshot;
+            const esp_err_t err = capture_power_snapshot(state, &snapshot, false);
+            if (err != ESP_OK) {
+                give_asic_transition_lock();
+                continue;
+            }
 
-        if (validate_regulator_safety(
-                state, &snapshot,
-                (g_commanded_voltage_mv > 0
-                     ? g_commanded_voltage_mv
-                     : m45_config_effective_asic_voltage_mv(m45_config_get())) /
-                    1000.0f,
-                false) != ESP_OK) {
-            give_asic_transition_lock();
-            continue;
-        }
+            if (validate_regulator_safety(
+                    state, &snapshot,
+                    (g_commanded_voltage_mv > 0
+                         ? g_commanded_voltage_mv
+                         : m45_config_effective_asic_voltage_mv(m45_config_get())) /
+                        1000.0f,
+                    false) != ESP_OK) {
+                give_asic_transition_lock();
+                continue;
+            }
 
-        TPS546_StatusSnapshot averaged_snapshot;
-        update_power_average(&snapshot, &averaged_snapshot);
-        store_power_snapshot(&averaged_snapshot);
-        update_power_state(state, &averaged_snapshot);
+            TPS546_StatusSnapshot averaged_snapshot;
+            update_power_average(&snapshot, &averaged_snapshot);
+            control_sample = compact_tps_sample(&averaged_snapshot);
+            store_power_sample(&control_sample);
+            update_power_state(state, &averaged_snapshot);
+            raw_vin = snapshot.read_vin;
+        }
         give_asic_transition_lock();
 
         if (state->ASIC_initalized) {
@@ -2088,7 +2249,7 @@ static void power_monitor_task(void *arg)
             const float control_temp_c = bitaxe_fan_control_temp_c(asic_temp_c);
             if (mining_started) {
                 if (apply_auto_clock_control(state, asic_temp_c, control_temp_c,
-                                             &averaged_snapshot, &snapshot) != ESP_OK) {
+                                             &control_sample, raw_vin) != ESP_OK) {
                     ESP_LOGW(TAG, "auto clock control update failed");
                 }
             } else {
@@ -2108,7 +2269,7 @@ static void power_monitor_task(void *arg)
                 }
             }
             bitaxe_fan_update_auto(state, asic_temp_c, control_temp_c,
-                                   (float)averaged_snapshot.read_temp1);
+                                   (float)control_sample.read_temp_c);
         }
 
         if (!state->SYSTEM_MODULE.hardware_fault) {
@@ -2124,13 +2285,13 @@ static esp_err_t start_power_monitor(GlobalState *state)
     }
 
     BaseType_t created =
-        xTaskCreate(power_monitor_task, "tps546_mon", TPS546_POWER_MONITOR_STACK_BYTES,
+        xTaskCreate(power_monitor_task, "power_mon", TPS546_POWER_MONITOR_STACK_BYTES,
                     state, tskIDLE_PRIORITY + 2, NULL);
     if (created == pdPASS) {
         g_power_monitor_started = true;
         return ESP_OK;
     } else {
-        ESP_LOGE(TAG, "failed to start TPS546 monitor task");
+        ESP_LOGE(TAG, "failed to start power monitor task");
         return ESP_ERR_NO_MEM;
     }
 }
@@ -2180,11 +2341,15 @@ void bitaxe_gamma602_init_state(GlobalState *state)
 
 esp_err_t bitaxe_gamma602_prepare_io(void)
 {
+    const DeviceConfig *board = m45_config_board_profile();
+    ESP_RETURN_ON_ERROR(asic_reset_level(0), TAG, "ASIC reset hold failed");
+    if (board != NULL && board->power == M45_POWER_DS4432U_INA260) {
+        ESP_RETURN_ON_ERROR(m45_legacy_power_prepare(board), TAG, "legacy power setup failed");
+    }
     if (!g_i2c_ready) {
         ESP_RETURN_ON_ERROR(i2c_bitaxe_init(), TAG, "I2C init failed");
         g_i2c_ready = true;
     }
-    ESP_RETURN_ON_ERROR(asic_reset_level(0), TAG, "ASIC reset hold failed");
     set_hw_status("reset held");
     return ESP_OK;
 }
@@ -2192,7 +2357,7 @@ esp_err_t bitaxe_gamma602_prepare_io(void)
 esp_err_t bitaxe_gamma602_boot_fan_max(void)
 {
     set_hw_status("fan max");
-    ESP_LOGI(TAG, "setting EMC2101 fan to max before display, network, and TPS546");
+    ESP_LOGI(TAG, "setting EMC2101 fan to max before display, network, and core regulator");
     return bitaxe_fan_boot_max();
 }
 
@@ -2220,15 +2385,29 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
     reset_power_average_window();
 
     set_hw_status("regulator init");
-    ESP_LOGI(TAG, "initializing TPS546 for %s %s", state->DEVICE_CONFIG.family.name,
-             state->DEVICE_CONFIG.board_version);
-    ret = TPS546_init(gamma_tps546_config());
-    if (ret != ESP_OK) {
-        return shutdown_and_return(state, "TPS546 init failed", ret);
-    }
-    g_tps546_ready = true;
-
+    const DeviceConfig *board = &state->DEVICE_CONFIG;
+    const bool legacy = board->power == M45_POWER_DS4432U_INA260;
     const m45_config_t *config = m45_config_get();
+    if (legacy) {
+        ret = m45_legacy_power_init();
+        if (ret != ESP_OK) {
+            return shutdown_and_return(state, "legacy power monitor init failed", ret);
+        }
+        g_legacy_power_ready = true;
+        m45_legacy_power_sample_t sample;
+        ret = capture_legacy_power(state, &sample, LEGACY_SUPPLY_CHECK, config);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    } else {
+        ESP_LOGI(TAG, "initializing TPS546 for %s %s", board->family.name, board->board_version);
+        ret = TPS546_init(gamma_tps546_config());
+        if (ret != ESP_OK) {
+            return shutdown_and_return(state, "TPS546 init failed", ret);
+        }
+        g_tps546_ready = true;
+    }
+
     float asic_temp_c = 0.0f;
     const bool have_startup_temp = read_asic_temp_for_voltage(state, &asic_temp_c);
     const uint16_t voltage_mv =
@@ -2244,8 +2423,15 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         ESP_LOGW(TAG, "ASIC temp unavailable; starting without voltage compensation");
     }
     ESP_LOGI(TAG, "setting ASIC core voltage to %.3f V", volts);
-    ret = TPS546_set_vout(volts);
-    if (ret != ESP_OK) {
+    if (legacy) {
+        ret = m45_legacy_power_set_voltage(volts);
+        if (ret == ESP_OK) {
+            ret = m45_legacy_power_enable(board);
+        }
+        if (ret != ESP_OK) {
+            return shutdown_and_return(state, "legacy ASIC voltage or enable failed", ret);
+        }
+    } else if ((ret = TPS546_set_vout(volts)) != ESP_OK) {
         if (ret == ESP_ERR_INVALID_STATE) {
             TPS546_StatusSnapshot snapshot;
             (void)TPS546_snapshot_status(&snapshot);
@@ -2262,7 +2448,7 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
     }
     ret = start_power_monitor(state);
     if (ret != ESP_OK) {
-        return shutdown_and_return(state, "TPS546 monitor start failed", ret);
+        return shutdown_and_return(state, "power monitor start failed", ret);
     }
 
     set_hw_status("asic reset");
@@ -2451,7 +2637,12 @@ esp_err_t bitaxe_gamma602_set_asic_power(GlobalState *state, bool enabled, bool 
                  esp_err_to_name(err));
     }
 
-    if (g_tps546_ready) {
+    if (state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260) {
+        const esp_err_t disable_err = m45_legacy_power_disable(&state->DEVICE_CONFIG);
+        if (err == ESP_OK) {
+            err = disable_err;
+        }
+    } else if (g_tps546_ready) {
         const esp_err_t vout_err = TPS546_set_vout(0.0f);
         if (vout_err != ESP_OK) {
             ESP_LOGW(TAG, "failed to turn TPS546 output off manually: %s",
@@ -2516,7 +2707,8 @@ static esp_err_t bitaxe_gamma602_set_voltage_mv_for_config_unlocked(
     GlobalState *state, uint16_t voltage_mv, const m45_config_t *config)
 {
     const m45_config_t *active = config != NULL ? config : m45_config_get();
-    if (state == NULL || voltage_mv < 500 || voltage_mv > 1370 ||
+    const bool legacy = state != NULL && state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260;
+    if (state == NULL || voltage_mv < m45_config_min_core_target_mv() || voltage_mv > 1370 ||
         voltage_mv < active->safety_asic_voltage_min_mv ||
         voltage_mv >= active->safety_asic_voltage_max_mv) {
         return ESP_ERR_INVALID_ARG;
@@ -2524,25 +2716,26 @@ static esp_err_t bitaxe_gamma602_set_voltage_mv_for_config_unlocked(
 
     const float volts = voltage_mv / 1000.0f;
     state->POWER_MANAGEMENT_MODULE.core_voltage = volts;
-    if (!g_tps546_ready || !g_regulator_enabled) {
+    if (!(legacy ? g_legacy_power_ready : g_tps546_ready) || !g_regulator_enabled) {
         g_commanded_voltage_mv = voltage_mv;
         return ESP_OK;
     }
 
     set_hw_status("voltage update");
-    esp_err_t ret = TPS546_set_vout(volts);
-    if (ret == ESP_ERR_INVALID_STATE) {
+    esp_err_t ret = legacy ? m45_legacy_power_set_voltage(volts) : TPS546_set_vout(volts);
+    if (!legacy && ret == ESP_ERR_INVALID_STATE) {
         TPS546_StatusSnapshot snapshot;
         (void)TPS546_snapshot_status(&snapshot);
         return fail_regulator_safety(state, &snapshot,
                                      "TPS546 output command did not latch ON");
     }
     if (ret != ESP_OK) {
-        (void)shutdown_and_return(state, "TPS546 voltage update failed", ret);
+        (void)shutdown_and_return(state, "ASIC voltage update failed", ret);
         set_hw_status("asic off");
         return ret;
     }
-    ret = wait_for_regulator_after_enable(state, volts);
+    ret = legacy ? wait_for_legacy_core_voltage(state, volts, active)
+                 : wait_for_regulator_after_enable(state, volts);
     if (ret == ESP_OK) {
         g_commanded_voltage_mv = voltage_mv;
         set_hw_status("ready");
