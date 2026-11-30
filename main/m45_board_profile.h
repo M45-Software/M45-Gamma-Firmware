@@ -41,6 +41,7 @@ typedef struct {
     uint16_t default_asic_timeout;
     const uint16_t *clock_presets_mhz;
     uint8_t clock_preset_count;
+    uint8_t hash_domains;
 } AsicConfig;
 
 typedef struct {

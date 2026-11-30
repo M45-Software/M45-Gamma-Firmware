@@ -50,8 +50,8 @@ ESP-Miner-compatible API routes.
 
 ### Hardware
 
-The experimental hardware branch builds for the Ultra, Supra, Gamma, and Gamma
-Duo revisions marked below. The 16 enabled boards share the following hardware:
+The experimental hardware branch builds for the Max, Ultra, Supra, Gamma, and
+Gamma Duo revisions marked below. The 18 enabled boards share the following hardware:
 
 - ESP32-S3 with 16 MB flash and octal PSRAM.
 - EMC2101 fan controller on the Bitaxe I2C bus.
@@ -62,7 +62,7 @@ M45 also recognizes the built-in profiles from
 
 | Family | Board IDs | ASICs | Power control | Cooling and ASIC temperature | Experimental build |
 | --- | --- | --- | --- | --- | --- |
-| Max | `2.2`, `102` | 1 × BM1397 | DS4432U, INA260 | EMC2101 | Pending |
+| Max | `2.2`, `102` | 1 × BM1397 | DS4432U, INA260 | EMC2101 | Enabled |
 | Ultra | `0.11`, `201`, `202`, `203`, `204`, `205` | 1 × BM1366 | DS4432U, INA260 | EMC2101 internal | Enabled |
 | Ultra | `207` | 1 × BM1366 | TPS546 | EMC2101 | Enabled |
 | Hex | `302`, `303` | 6 × BM1366 | TPS546, 12 V input | EMC2302, TMP1075 | Pending |
@@ -79,13 +79,15 @@ The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
 display. CI builds all enabled targets. Physical validation is pending for
 every experimental target.
 
-Stock tuning is `485 MHz / 1200 mV` for Ultra, `490 MHz / 1166 mV` for
+Stock tuning is `425 MHz / 1400 mV` for Max, `485 MHz / 1200 mV` for Ultra, `490 MHz / 1166 mV` for
 Supra, `525 MHz / 1150 mV` for Gamma 600–603, and
 `400 MHz / 1150 mV` for Gamma Duo 650.
 
 On DS4432U boards, the dashboard shows input power and current from INA260
 and core voltage from the ESP32-S3 ADC. Core-voltage tuning and automatic
-calibration go down to `990 mV`. Board `204` checks for barrel power at
+calibration go down to `990 mV` on Ultra and Supra and `1100 mV` on Max.
+Max allows core targets up to `1450 mV` with a default `1500 mV` stop limit.
+Board `204` checks for barrel power at
 startup and holds the ASIC in reset when mining stops. The core rail can
 remain live in that state.
 
@@ -345,11 +347,11 @@ The firmware holds ASIC reset low and turns off the core regulator where the
 board provides a power switch. Default shutdown limits include:
 
 - ASIC temperature reaches `69 C`.
-- Enabled ASIC VOUT falls below `0.700 V` or reaches `1.400 V`.
+- Enabled ASIC VOUT falls below `0.700 V` or reaches `1.400 V` (`1.500 V` on Max).
 - TPS546 temperature reaches `110 C`.
 - Input VIN falls below `4.8 V` or reaches `5.5 V`.
 - TPS546 output current reaches `33 A`.
-- INA260 input exceeds `25 W` or `5 A` on Ultra, or `40 W` or `8 A` on Supra.
+- INA260 input exceeds `25 W` or `5 A` on Max and Ultra, or `40 W` or `8 A` on Supra.
 - Temperature monitor reads fail while hardware is active.
 
 ASIC detection and TPS546, INA260, and ADC read failures get a 5-second read-retry window.

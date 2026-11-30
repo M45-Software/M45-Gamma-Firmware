@@ -59,6 +59,8 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
   for (const profile of [
     {clock: 400, voltage: 1150, presets: [350, 375, 380, 400, 410], step: '5'},
     {clock: 490, voltage: 1166, presets: [400, 425, 450, 475, 485, 490, 500, 525, 550, 575], step: '1', minCore: 990},
+    {clock: 425, voltage: 1400, presets: [400, 425, 450, 475, 485, 500, 525, 550, 575, 600],
+      step: '5', minCore: 1100, maxCore: 1450, maxSafety: 1500},
   ]) {
     const select = {
       options: [],
@@ -66,8 +68,10 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
       appendChild(option) { this.options.push(option); },
     };
     const labels = {};
+    const safetyField = {};
     const context = vm.createContext({
-      $: () => select, document: {createElement: () => ({})},
+      $: id => id === 'limit-asic-voltage-max' ? safetyField : select,
+      document: {createElement: () => ({})},
       txt: (id, value) => { labels[id] = value; },
       CAL_TARGET_TEMP_C: 61, CAL_MIN_MV: 750, syncPreset() {}, syncOverclockEnabled() {},
     });
@@ -81,6 +85,7 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
     context.updateClockProfile({
       stock_frequency_mhz: profile.clock, stock_voltage_mv: profile.voltage,
       clock_presets_mhz: profile.presets, core_target_min_mv: profile.minCore,
+      core_target_max_mv: profile.maxCore, core_safety_max_mv: profile.maxSafety,
     });
     assert.deepEqual(select.options.map(option => option.value),
       [`${profile.clock},${profile.voltage}`, 'custom',
@@ -88,6 +93,8 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
           .map(frequency => `${frequency},${profile.voltage}`)]);
     assert.equal(select.step, profile.step);
     assert.equal(select.min, profile.minCore || 700);
+    assert.equal(select.max, profile.maxCore || 1370);
+    assert.equal(safetyField.max, profile.maxSafety || 1400);
     assert.equal(labels['calibration-floor'], profile.minCore || 750);
     assert.equal(context.calibrationTune(profile.voltage).frequency_mhz, profile.clock);
     assert.equal(labels['calibration-clock'], `${profile.clock} MHz / 61 C`);

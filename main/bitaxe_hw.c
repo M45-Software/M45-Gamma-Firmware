@@ -686,8 +686,8 @@ static uint16_t auto_clock_base_voltage_mv(uint16_t frequency_mhz,
     if (base_mv < m45_config_min_core_target_mv()) {
         return m45_config_min_core_target_mv();
     }
-    if (base_mv > 1370) {
-        return 1370;
+    if (base_mv > m45_config_max_core_target_mv()) {
+        return m45_config_max_core_target_mv();
     }
     return (uint16_t)base_mv;
 }
@@ -2424,6 +2424,13 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
     }
     ESP_LOGI(TAG, "setting ASIC core voltage to %.3f V", volts);
     if (legacy) {
+        if (voltage_mv < config->safety_asic_voltage_min_mv ||
+            voltage_mv >= config->safety_asic_voltage_max_mv) {
+            safety_shutdownf(state, "core voltage target %u mV outside %u–%u mV",
+                             voltage_mv, config->safety_asic_voltage_min_mv,
+                             config->safety_asic_voltage_max_mv);
+            return ESP_FAIL;
+        }
         ret = m45_legacy_power_set_voltage(volts);
         if (ret == ESP_OK) {
             ret = m45_legacy_power_enable(board);
@@ -2683,10 +2690,12 @@ static esp_err_t bitaxe_gamma602_set_frequency_mhz_unlocked(GlobalState *state,
     SERIAL_clear_buffer();
     bitaxe_gamma602_clear_jobs(state);
     do_frequency_transition(state, state->asic_driver->set_frequency);
-    state->asic_driver->set_nonce_space(state->asic_driver->nonce_space_fraction,
-                                        state->POWER_MANAGEMENT_MODULE.actual_frequency,
-                                        bitaxe_gamma602_chip_count(),
-                                        state->DEVICE_CONFIG.family.asic.core_count);
+    if (state->asic_driver->set_nonce_space != NULL) {
+        state->asic_driver->set_nonce_space(state->asic_driver->nonce_space_fraction,
+                                            state->POWER_MANAGEMENT_MODULE.actual_frequency,
+                                            bitaxe_gamma602_chip_count(),
+                                            state->DEVICE_CONFIG.family.asic.core_count);
+    }
     vTaskDelay(pdMS_TO_TICKS(ASIC_FREQUENCY_SETTLE_MS));
     SERIAL_clear_buffer();
     bitaxe_gamma602_clear_jobs(state);
@@ -2708,7 +2717,8 @@ static esp_err_t bitaxe_gamma602_set_voltage_mv_for_config_unlocked(
 {
     const m45_config_t *active = config != NULL ? config : m45_config_get();
     const bool legacy = state != NULL && state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260;
-    if (state == NULL || voltage_mv < m45_config_min_core_target_mv() || voltage_mv > 1370 ||
+    if (state == NULL || voltage_mv < m45_config_min_core_target_mv() ||
+        voltage_mv > m45_config_max_core_target_mv() ||
         voltage_mv < active->safety_asic_voltage_min_mv ||
         voltage_mv >= active->safety_asic_voltage_max_mv) {
         return ESP_ERR_INVALID_ARG;

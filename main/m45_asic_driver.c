@@ -18,6 +18,8 @@ static const m45_asic_driver_t bm1370_driver = {
 const m45_asic_driver_t *m45_asic_driver_for(m45_asic_model_t model)
 {
     switch (model) {
+    case M45_ASIC_BM1397:
+        return &m45_bm1397_driver;
     case M45_ASIC_BM1366:
     case M45_ASIC_BM1368:
         return &m45_bm136x_driver;

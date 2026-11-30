@@ -36,13 +36,18 @@ int main(void)
     assert(m45_board_profile_resolve(NULL, "", false) == NULL);
     assert(m45_board_profile_resolve(NULL, "000", false) == NULL);
     assert(!m45_board_profile_matches_build(NULL));
-    const bool uses_ina260 = strcmp(build->board_version, "0.11") == 0 ||
+    const bool uses_ina260 = build->family.asic.model == M45_ASIC_BM1397 ||
+                             strcmp(build->board_version, "0.11") == 0 ||
                              (strcmp(build->board_version, "201") >= 0 &&
                               strcmp(build->board_version, "205") <= 0) ||
                              strcmp(build->board_version, "400") == 0 ||
                              strcmp(build->board_version, "401") == 0;
     assert(build->power == (uses_ina260 ? M45_POWER_DS4432U_INA260 : M45_POWER_TPS546));
     assert(build->fan == M45_FAN_EMC2101);
+    const AsicConfig *max = &m45_board_profile_find("2.2")->family.asic;
+    assert(max->model == M45_ASIC_BM1397 && max->hash_domains == 1);
+    assert(max->stock_frequency_mhz == 425 && max->stock_voltage_mv == 1400);
+    assert(max->clock_presets_mhz[max->clock_preset_count - 1] == 600);
     const DeviceConfig *duo = m45_board_profile_find("650");
     assert(duo->family.asic_count == 2);
     assert(duo->family.asic.stock_frequency_mhz == 400);

@@ -21,8 +21,10 @@ typedef struct {
     const char *chain_failure;
     double nonce_space_fraction;
     bool use_profile_job_interval;
+    bool uses_software_midstates;
 } m45_asic_driver_t;
 
 const m45_asic_driver_t *m45_asic_driver_for(m45_asic_model_t model);
 
 extern const m45_asic_driver_t m45_bm136x_driver;
+extern const m45_asic_driver_t m45_bm1397_driver;

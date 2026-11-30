@@ -23,6 +23,7 @@ typedef enum {
 
 typedef struct {
     uint8_t job_id;
+    uint8_t midstate_index;
     uint32_t nonce;
     uint32_t version_bits;
     register_type_t register_type;

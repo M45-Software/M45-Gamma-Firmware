@@ -45,6 +45,7 @@ idf_component_register(
         "bitmain_asic.c"
         "bm136x.c"
         "bm1370.c"
+        "bm1397.c"
         "m45_asic_driver.c"
         "m45_board_profile.c"
         "m45_config.c"

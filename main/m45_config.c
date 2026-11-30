@@ -84,20 +84,37 @@ uint16_t m45_config_stock_frequency_mhz(void)
 
 uint16_t m45_config_min_core_target_mv(void)
 {
-    return m45_board_profile_default()->power == M45_POWER_DS4432U_INA260
-               ? M45_LEGACY_CORE_MIN_MV : M45_ASIC_VOLTAGE_MIN_MV;
+    const DeviceConfig *board = m45_board_profile_default();
+    if (board->family.asic.model == M45_ASIC_BM1397) {
+        return 1100;
+    }
+    return board->power == M45_POWER_DS4432U_INA260 ? M45_LEGACY_CORE_MIN_MV : M45_ASIC_VOLTAGE_MIN_MV;
+}
+
+uint16_t m45_config_max_core_target_mv(void)
+{
+    return m45_board_profile_default()->family.asic.model == M45_ASIC_BM1397
+               ? 1450 : M45_ASIC_VOLTAGE_MAX_MV;
+}
+
+uint16_t m45_config_max_core_safety_mv(void)
+{
+    return m45_board_profile_default()->family.asic.model == M45_ASIC_BM1397
+               ? 1500 : M45_SAFETY_ASIC_VOLTAGE_MAX_MAX_MV;
 }
 
 uint16_t m45_config_stock_voltage_mv(void)
 {
 #ifdef CONFIG_M45_BITAXE_ASIC_VOLTAGE_OVERRIDE
-    if (CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV >= m45_config_min_core_target_mv()) {
+    if (CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV >= m45_config_min_core_target_mv() &&
+        CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV <= m45_config_max_core_target_mv()) {
         return CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
     }
-#endif
+#else
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, M45_LEGACY_BOARD_VERSION) == 0) {
         return CONFIG_M45_BITAXE_ASIC_VOLTAGE_MV;
     }
+#endif
     return m45_board_profile_default()->family.asic.stock_voltage_mv;
 }
 
@@ -213,7 +230,7 @@ static void set_default_safety_limits(m45_config_t *config)
         M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MAX_DEFAULT_MV;
     config->safety_input_voltage_max_mv = M45_SAFETY_INPUT_VOLTAGE_MAX_DEFAULT_MV;
     config->safety_asic_voltage_min_mv = M45_SAFETY_ASIC_VOLTAGE_MIN_DEFAULT_MV;
-    config->safety_asic_voltage_max_mv = M45_SAFETY_ASIC_VOLTAGE_MAX_DEFAULT_MV;
+    config->safety_asic_voltage_max_mv = m45_config_max_core_safety_mv();
     config->safety_asic_temp_expected_max_c =
         M45_SAFETY_ASIC_TEMP_EXPECTED_MAX_DEFAULT_C;
     config->safety_asic_temp_max_c = M45_SAFETY_ASIC_TEMP_MAX_DEFAULT_C;
@@ -650,7 +667,7 @@ static void sanitize_config(m45_config_t *config)
         config->asic_frequency_mhz = m45_config_stock_frequency_mhz();
     }
     if (config->asic_voltage_mv < m45_config_min_core_target_mv() ||
-        config->asic_voltage_mv > M45_ASIC_VOLTAGE_MAX_MV) {
+        config->asic_voltage_mv > m45_config_max_core_target_mv()) {
         config->asic_voltage_mv = m45_config_stock_voltage_mv();
     }
     if (config->overclock_voltage_offset_mv < M45_OC_VOLTAGE_OFFSET_MIN_MV ||
@@ -733,13 +750,13 @@ static void sanitize_config(m45_config_t *config)
                                M45_SAFETY_ASIC_VOLTAGE_MIN_MAX_MV);
         config->safety_asic_voltage_max_mv =
             default_if_outside(config->safety_asic_voltage_max_mv,
-                               M45_SAFETY_ASIC_VOLTAGE_MAX_DEFAULT_MV,
+                               m45_config_max_core_safety_mv(),
                                M45_SAFETY_ASIC_VOLTAGE_MAX_MIN_MV,
-                               M45_SAFETY_ASIC_VOLTAGE_MAX_MAX_MV);
+                               m45_config_max_core_safety_mv());
     }
     if (config->safety_asic_voltage_min_mv >= config->safety_asic_voltage_max_mv) {
         config->safety_asic_voltage_min_mv = M45_SAFETY_ASIC_VOLTAGE_MIN_DEFAULT_MV;
-        config->safety_asic_voltage_max_mv = M45_SAFETY_ASIC_VOLTAGE_MAX_DEFAULT_MV;
+        config->safety_asic_voltage_max_mv = m45_config_max_core_safety_mv();
     }
     if (!config->safety_limits_unrestricted) {
         config->safety_asic_temp_max_c =
@@ -1513,10 +1530,11 @@ int16_t m45_config_asic_voltage_temp_compensation_mv(const m45_config_t *config,
         active->safety_asic_voltage_min_mv > min_core_mv
             ? active->safety_asic_voltage_min_mv
             : min_core_mv;
+    const uint16_t max_core_mv = m45_config_max_core_target_mv();
     const int32_t max_target_mv =
-        active->safety_asic_voltage_max_mv <= M45_ASIC_VOLTAGE_MAX_MV
+        active->safety_asic_voltage_max_mv <= max_core_mv
             ? (int32_t)active->safety_asic_voltage_max_mv - 1
-            : M45_ASIC_VOLTAGE_MAX_MV;
+            : max_core_mv;
 
     if (stepped_mv > 0) {
         const int32_t available_mv = max_target_mv - (int32_t)base_mv;
@@ -1542,8 +1560,8 @@ uint16_t m45_config_effective_asic_voltage_mv_for_temp(const m45_config_t *confi
     const int16_t compensation_mv =
         m45_config_asic_voltage_temp_compensation_mv(config, asic_temp_c);
     const int32_t target_mv = (int32_t)base_mv + compensation_mv;
-    if (target_mv > M45_ASIC_VOLTAGE_MAX_MV) {
-        return M45_ASIC_VOLTAGE_MAX_MV;
+    if (target_mv > m45_config_max_core_target_mv()) {
+        return m45_config_max_core_target_mv();
     }
     if (target_mv < m45_config_min_core_target_mv()) {
         return m45_config_min_core_target_mv();

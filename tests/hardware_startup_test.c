@@ -46,8 +46,13 @@ struct GlobalState {
     bool ASIC_initalized;
     struct { float actual_frequency, frequency_value, power, current, core_voltage, chip_temp_avg; } POWER_MANAGEMENT_MODULE;
 };
-typedef struct { bool overclock_enabled, asic_voltage_temp_compensation_enabled; unsigned safety_asic_temp_max_c; } m45_config_t;
-static const m45_config_t config = {.safety_asic_temp_max_c = 69};
+typedef struct {
+    bool overclock_enabled, asic_voltage_temp_compensation_enabled;
+    unsigned safety_asic_temp_max_c, safety_asic_voltage_min_mv, safety_asic_voltage_max_mv;
+} m45_config_t;
+static const m45_config_t config = {
+    .safety_asic_temp_max_c = 69, .safety_asic_voltage_min_mv = 700, .safety_asic_voltage_max_mv = 1400,
+};
 static TickType_t tick, off_tick, g_asic_temp_grace_until, g_domain_reboot_grace_until;
 static int64_t g_asic_temp_unavailable_since_us;
 static bool g_regulator_enabled, g_tps546_ready, g_legacy_power_ready, off_recorded;

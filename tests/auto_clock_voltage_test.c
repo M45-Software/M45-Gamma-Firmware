@@ -153,6 +153,18 @@ static void legacy_tests(void)
     assert(state.POWER_MANAGEMENT_MODULE.actual_frequency < 485);
 }
 
+static void max_tests(void)
+{
+    const m45_config_t stock = {0};
+    assert(m45_config_effective_asic_frequency_mhz(&stock) == 425);
+    assert(m45_config_effective_asic_voltage_mv_for_temp(&stock, 55) == 1400);
+    assert(m45_config_min_core_target_mv() == 1100);
+    assert(m45_config_max_core_target_mv() == 1450);
+    assert(m45_config_max_core_safety_mv() == 1500);
+    assert(auto_clock_base_voltage_mv(600, 100) == 1450);
+    assert(auto_clock_base_voltage_mv(400, -500) == 1100);
+}
+
 int main(void) {
     guard_tests();
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, "650") == 0) {
@@ -163,6 +175,11 @@ int main(void) {
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, "201") == 0) {
         legacy_tests();
         puts("Legacy Ultra input power ceiling and voltage guard tests passed");
+        return 0;
+    }
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, "2.2") == 0) {
+        max_tests();
+        puts("Max stock tuning, clock presets and voltage bounds passed");
         return 0;
     }
     reset(850, 1150);

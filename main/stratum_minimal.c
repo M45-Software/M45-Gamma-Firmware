@@ -1264,7 +1264,8 @@ static void record_asic_register_read(register_type_t register_type, uint8_t asi
                                       uint32_t value, uint64_t timestamp_us)
 {
     const int domain_index = domain_index_for_register(register_type);
-    if (register_type != REGISTER_TOTAL_COUNT && register_type != REGISTER_ERROR_COUNT &&
+    if (register_type != REGISTER_HASHRATE && register_type != REGISTER_TOTAL_COUNT &&
+        register_type != REGISTER_ERROR_COUNT &&
         domain_index < 0) {
         return;
     }
@@ -1278,7 +1279,20 @@ static void record_asic_register_read(register_type_t register_type, uint8_t asi
     }
 
     taskENTER_CRITICAL(&g_asic_hashrate_mux);
-    if (register_type == REGISTER_TOTAL_COUNT) {
+    if (register_type == REGISTER_HASHRATE) {
+        // BM1397 returns an instantaneous rate in units of 2^20 hashes/s.
+        if ((value & 0x80000000u) == 0 && value != 0x007FFFFFu) {
+            const double ghs = (double)value * 1048576.0 / 1000000000.0;
+            if (ghs <= HASHRATE_SANITY_MAX_GHS) {
+                const asic_hash_counter_t reading = {
+                    .value = value, .timestamp_us = timestamp_us, .hashrate_ghs = ghs, .valid = true,
+                };
+                g_asic_total_counters[asic_nr] = reading;
+                g_asic_domain_counters[asic_nr * ASIC_HASH_DOMAIN_COUNT] = reading;
+                update_asic_hashrate_totals_locked(timestamp_us);
+            }
+        }
+    } else if (register_type == REGISTER_TOTAL_COUNT) {
         update_asic_hash_counter(&g_asic_total_counters[asic_nr], value, timestamp_us);
         update_asic_hashrate_totals_locked(timestamp_us);
     } else if (register_type == REGISTER_ERROR_COUNT) {
@@ -1294,12 +1308,13 @@ static void record_asic_register_read(register_type_t register_type, uint8_t asi
 
 static void record_domain_hashrate_sample(uint64_t min_timestamp_us)
 {
+    const size_t domain_count = g_state->DEVICE_CONFIG.family.asic.hash_domains;
     double domain_total_ghs = 0.0;
     size_t valid_domains = 0;
 
     taskENTER_CRITICAL(&g_asic_hashrate_mux);
     for (size_t asic = 0; asic < g_asic_hashrate_counter_count; ++asic) {
-        for (size_t domain = 0; domain < ASIC_HASH_DOMAIN_COUNT; ++domain) {
+        for (size_t domain = 0; domain < domain_count; ++domain) {
             const asic_hash_counter_t *counter =
                 &g_asic_domain_counters[(asic * ASIC_HASH_DOMAIN_COUNT) + domain];
             if (counter->valid && counter->timestamp_us >= min_timestamp_us) {
@@ -1309,7 +1324,7 @@ static void record_domain_hashrate_sample(uint64_t min_timestamp_us)
         }
     }
 
-    const size_t expected_domains = g_asic_hashrate_counter_count * ASIC_HASH_DOMAIN_COUNT;
+    const size_t expected_domains = g_asic_hashrate_counter_count * domain_count;
     if (expected_domains > 0 && valid_domains == expected_domains) {
         if (!isfinite(domain_total_ghs) || domain_total_ghs < 0.0 ||
             domain_total_ghs > HASHRATE_SANITY_MAX_GHS) {
@@ -1417,9 +1432,9 @@ static void domain_hashrate_values_snapshot(stratum_minimal_stats_t *out)
         asic_count = STRATUM_HASHRATE_MAX_ASICS;
     }
     out->domain_asic_count = (uint8_t)asic_count;
-    out->domain_count = ASIC_HASH_DOMAIN_COUNT;
+    out->domain_count = g_state->DEVICE_CONFIG.family.asic.hash_domains;
     for (size_t asic = 0; asic < asic_count; ++asic) {
-        for (size_t domain = 0; domain < ASIC_HASH_DOMAIN_COUNT; ++domain) {
+        for (size_t domain = 0; domain < out->domain_count; ++domain) {
             const asic_hash_counter_t *counter =
                 &g_asic_domain_counters[(asic * ASIC_HASH_DOMAIN_COUNT) + domain];
             if (counter->valid && now_us >= counter->timestamp_us &&
@@ -3112,7 +3127,7 @@ static bool ensure_asic_version_mask(uint8_t pool_id, uint32_t mask)
         return true;
     }
 
-    if (g_state != NULL && g_state->ASIC_initalized) {
+    if (g_state != NULL && g_state->ASIC_initalized && g_state->asic_driver->set_version_mask != NULL) {
         g_state->asic_driver->set_version_mask(usable_mask);
     }
     if (g_state != NULL) {
@@ -4776,6 +4791,26 @@ static void job_task(void *arg)
     }
 }
 
+static bool resolve_result_version(const bm_job *job, const task_result *result,
+                                   bool uses_software_midstates, uint32_t *rolled_version)
+{
+    *rolled_version = job->version;
+    if (uses_software_midstates) {
+        if (result->midstate_index >= job->num_midstates) {
+            return false;
+        }
+        for (uint8_t index = 0; index < result->midstate_index; ++index) {
+            *rolled_version = increment_bitmask(*rolled_version, job->version_mask);
+        }
+    } else {
+        if (job->version_mask != 0 && (result->version_bits & ~job->version_mask) != 0) {
+            return false;
+        }
+        *rolled_version |= result->version_bits;
+    }
+    return true;
+}
+
 static int submit_share(esp_transport_handle_t transport, int request_id, const char *pool_user,
                         const bm_job *job, uint32_t nonce, uint32_t version_bits,
                         uint64_t *write_us)
@@ -4933,13 +4968,12 @@ static void result_task(void *arg)
             continue;
         }
 
-        if (job_snapshot.version_mask != 0 &&
-            (result->version_bits & ~job_snapshot.version_mask) != 0) {
+        uint32_t rolled_version;
+        if (!resolve_result_version(&job_snapshot, result,
+                                    g_state->asic_driver->uses_software_midstates, &rolled_version)) {
             atomic_fetch_add(&g_nonce_errors, 1);
             continue;
         }
-
-        const uint32_t rolled_version = job_snapshot.version | result->version_bits;
         const double diff = test_nonce_value(&job_snapshot, result->nonce, rolled_version);
         if (diff <= 0.0) {
             atomic_fetch_add(&g_nonce_errors, 1);
@@ -4971,7 +5005,9 @@ static void result_task(void *arg)
                      job_snapshot.jobid, result->asic_nr, result->core_id,
                      result->small_core_id, diff, job_snapshot.pool_diff, current_diff);
 
-        const uint32_t version_bits = rolled_version ^ job_snapshot.version;
+        // For software midstates submit the actual bits included in the header.
+        const uint32_t version_bits = g_state->asic_driver->uses_software_midstates
+            ? rolled_version & job_snapshot.version_mask : rolled_version ^ job_snapshot.version;
         const int request_id = next_uid();
         uint64_t write_us = 0;
         const int ret = submit_share_pool_transport(job_snapshot.pool_id, request_id,

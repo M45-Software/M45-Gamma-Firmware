@@ -43,6 +43,7 @@ static m45_fault_context_t fault_context;
 static char last_reason[1024], hardware_status[64];
 static const m45_config_t *m45_config_get(void) { return &config; }
 static uint16_t m45_config_min_core_target_mv(void) { return 500; }
+static uint16_t m45_config_max_core_target_mv(void) { return 1370; }
 static esp_err_t m45_legacy_power_set_voltage(float volts) {
     (void)volts; assert(false); return ESP_FAIL;
 }

@@ -9,7 +9,7 @@ const txt=(id,v)=>{const el=$(id);if(el)el.textContent=v==null||v===''?'--':v};
 const asicName=s=>s.asic_chips===1?s.asic_model:`${s.asic_chips} ${s.asic_model}`;
 const PASSWORD_MASK='........';
 const MAX_FREQUENCY=1500;
-let stockFrequency=525,stockVoltage=1150,clockPresets=[],clockProfileLoaded=false,coreTargetMinMv=500;
+let stockFrequency=525,stockVoltage=1150,clockPresets=[],clockProfileLoaded=false,coreTargetMinMv=500,coreTargetMaxMv=1370,coreSafetyMaxMv=1400;
 const AUTO_CLOCK_MAX_WATTS_DEFAULT=40,AUTO_CLOCK_MAX_WATTS_MIN=1,AUTO_CLOCK_MAX_WATTS_MAX=100;
 const LIMIT_DEFAULTS={inputMin:4800,inputExpectedMin:4950,inputExpectedMax:5400,inputMax:5500,
 asicMin:700,asicMax:1400,asicTempExpected:65,asicTempMax:69,tpsTempExpected:90,tpsTempMax:110,
@@ -340,7 +340,7 @@ function syncDisplaySleep(){const timer=val('cfg-display-sleep-mode')==='timer',
 $('cfg-display-sleep-minutes-field').classList.toggle('hidden',!timer);m.disabled=!timer;
 if(timer&&Number(val('cfg-display-sleep-minutes'))<1)setVal('cfg-display-sleep-minutes',15)}
 function setLimitRangeMode(unrestricted,clampValues=false){Object.entries(LIMIT_RANGES).forEach(([id,r])=>{
-const el=$(id),min=unrestricted?r[2]:r[0],max=unrestricted?r[3]:r[1];el.min=min;el.max=max;
+const el=$(id),min=unrestricted?r[2]:r[0],max=unrestricted?r[3]:id==='limit-asic-voltage-max'?coreSafetyMaxMv:r[1];el.min=min;el.max=max;
 if(clampValues){const v=num(el.value);if(Number.isFinite(v))setVal(id,clamp(v,min,max))}});
 $('oc-limits-card').classList.toggle('oc-limits-unrestricted-active',unrestricted)}
 function setLimitAmp(id,deciamps){setVal(id,n((Number(deciamps)||0)/10,1))}
@@ -353,7 +353,7 @@ setVal('limit-input-voltage-expected-min',c.limit_input_voltage_expected_min_mv?
 setVal('limit-input-voltage-expected-max',c.limit_input_voltage_expected_max_mv??LIMIT_DEFAULTS.inputExpectedMax);
 setVal('limit-input-voltage-max',c.limit_input_voltage_max_mv??LIMIT_DEFAULTS.inputMax);
 setVal('limit-asic-voltage-min',c.limit_asic_voltage_min_mv??LIMIT_DEFAULTS.asicMin);
-setVal('limit-asic-voltage-max',c.limit_asic_voltage_max_mv??LIMIT_DEFAULTS.asicMax);
+setVal('limit-asic-voltage-max',c.limit_asic_voltage_max_mv??coreSafetyMaxMv);
 setVal('limit-asic-temp-expected',c.limit_asic_temp_expected_max_c??LIMIT_DEFAULTS.asicTempExpected);
 setVal('limit-asic-temp-max',c.limit_asic_temp_max_c??LIMIT_DEFAULTS.asicTempMax);
 setVal('limit-tps546-temp-expected',c.limit_tps546_temp_expected_max_c??LIMIT_DEFAULTS.tpsTempExpected);
@@ -363,7 +363,7 @@ setLimitAmp('limit-iout-fault',c.limit_iout_fault_deciamps??LIMIT_DEFAULTS.ioutF
 function setDefaultLimits(){setLimitFields({
 limit_input_voltage_min_mv:LIMIT_DEFAULTS.inputMin,limit_input_voltage_expected_min_mv:LIMIT_DEFAULTS.inputExpectedMin,
 limit_input_voltage_expected_max_mv:LIMIT_DEFAULTS.inputExpectedMax,limit_input_voltage_max_mv:LIMIT_DEFAULTS.inputMax,
-limit_asic_voltage_min_mv:LIMIT_DEFAULTS.asicMin,limit_asic_voltage_max_mv:LIMIT_DEFAULTS.asicMax,
+limit_asic_voltage_min_mv:LIMIT_DEFAULTS.asicMin,limit_asic_voltage_max_mv:coreSafetyMaxMv,
 limit_asic_temp_expected_max_c:LIMIT_DEFAULTS.asicTempExpected,limit_asic_temp_max_c:LIMIT_DEFAULTS.asicTempMax,
 limit_tps546_temp_expected_max_c:LIMIT_DEFAULTS.tpsTempExpected,limit_tps546_temp_max_c:LIMIT_DEFAULTS.tpsTempMax,
 limit_iout_warn_deciamps:LIMIT_DEFAULTS.ioutWarnDa,limit_iout_fault_deciamps:LIMIT_DEFAULTS.ioutFaultDa})}
@@ -459,7 +459,7 @@ $('oc-safety-panel').classList.toggle('oc-safety-active',active);$('oc-safety-cl
 $('oc-safety-state').className=`pill ${active?'warn':'ok'}`;$('oc-safety-state').textContent=active?'CHECK':'OK'}
 function clamp(v,min,max){return Math.max(min,Math.min(max,v))}
 function autoClockMaxWatts(){return clamp(Number(val('oc-auto-clock-max-watts'))||AUTO_CLOCK_MAX_WATTS_DEFAULT,AUTO_CLOCK_MAX_WATTS_MIN,AUTO_CLOCK_MAX_WATTS_MAX)}
-function presetVoltage(f){return clockPresets.length?stockVoltage:clamp(Math.round((1150+.35*(f-850))/5)*5,500,1370)}
+function presetVoltage(f){return clockPresets.length?stockVoltage:clamp(Math.round((1150+.35*(f-850))/5)*5,coreTargetMinMv,coreTargetMaxMv)}
 function presetClass(f){return f>975?'hot':f>800?'warn':''}
 function buildPresets(){
   const select=$('oc-preset'), frequencies=clockPresets.length
@@ -484,8 +484,12 @@ function updateClockProfile(status){
   stockFrequency=Number(status.stock_frequency_mhz)||stockFrequency;
   stockVoltage=Number(status.stock_voltage_mv)||stockVoltage;
   coreTargetMinMv=Number(status.core_target_min_mv)||coreTargetMinMv;
+  coreTargetMaxMv=Number(status.core_target_max_mv)||coreTargetMaxMv;
+  coreSafetyMaxMv=Number(status.core_safety_max_mv)||coreSafetyMaxMv;
   $('cfg-voltage').step=stockVoltage%5===0?'5':'1';
   $('cfg-voltage').min=Math.max(700,coreTargetMinMv);
+  $('cfg-voltage').max=coreTargetMaxMv;
+  if(!$('limit-unrestricted').checked)$('limit-asic-voltage-max').max=coreSafetyMaxMv;
   txt('calibration-floor',Math.max(CAL_MIN_MV,coreTargetMinMv));
   if(Array.isArray(status.clock_presets_mhz)){
     clockPresets=status.clock_presets_mhz.filter(f=>Number.isInteger(f)&&f>0&&f<=MAX_FREQUENCY);
@@ -507,9 +511,9 @@ setVal('oc-voltage-offset',off);setVal('oc-auto-clock-voltage-offset',off);retur
 function syncVoltageOffset(sourceId){return setVoltageOffset(val(sourceId))}
 function mirrorVoltageOffset(sourceId){setVal(sourceId==='oc-voltage-offset'?'oc-auto-clock-voltage-offset':'oc-voltage-offset',val(sourceId))}
 function applyVoltageOffset(){const p=presetParts();if(!p)return;
-setVal('cfg-voltage',clamp(p[1]+syncVoltageOffset('oc-voltage-offset'),coreTargetMinMv,1370))}
+setVal('cfg-voltage',clamp(p[1]+syncVoltageOffset('oc-voltage-offset'),coreTargetMinMv,coreTargetMaxMv))}
 function syncPreset(){const f=Number(val('cfg-frequency')),v=Number(val('cfg-voltage')),off=voltageOffset();
-const opt=[...$('oc-preset').options].find(o=>{if(o.value==='custom')return false;const p=o.value.split(',').map(Number);return p[0]===f&&clamp(p[1]+off,coreTargetMinMv,1370)===v});
+const opt=[...$('oc-preset').options].find(o=>{if(o.value==='custom')return false;const p=o.value.split(',').map(Number);return p[0]===f&&clamp(p[1]+off,coreTargetMinMv,coreTargetMaxMv)===v});
 $('oc-preset').value=opt?opt.value:'custom'}
 let pendingRiskStatus=null;
 function overclockRisk(){const f=Number(val('cfg-frequency')),v=Number(val('cfg-voltage'));
@@ -693,7 +697,7 @@ txt('cal-hash-note',eh[0]==='--'?'expected --':`expected ${eh[0]} ${eh[1]}`.trim
 txt('cal-result-rate',Number.isFinite(jth)?`${n(jth,1)} J/TH`:'-- J/TH');txt('cal-result-total',`valid ${fmt(valid)} | ${n(resultRate,1)}/min`);
 txt('cal-fan',Number.isFinite(fan)?`${n(fan,0)}%`:'--');txt('cal-fan-note',Number.isFinite(rpm)?`RPM ${fmt(rpm)}`:'RPM --');
 calHistory.push({t:now,voltage:mv,temp,errorRate:errRate,hash});calHistory=calHistory.filter(p=>now-p.t<=180000).slice(-90);
-$('cal-voltage-line').setAttribute('points',calLine('voltage',Math.max(CAL_MIN_MV,coreTargetMinMv),1370));$('cal-temp-line').setAttribute('points',calLine('temp',30,80));
+$('cal-voltage-line').setAttribute('points',calLine('voltage',Math.max(CAL_MIN_MV,coreTargetMinMv),coreTargetMaxMv));$('cal-temp-line').setAttribute('points',calLine('temp',30,80));
 const errMax=Math.max(1,...calHistory.map(p=>Number.isFinite(num(p.errorRate))?p.errorRate:0));$('cal-error-line').setAttribute('points',calLine('errorRate',0,errMax));
 const hashMax=Math.max(1,...calHistory.map(p=>Number.isFinite(num(p.hash))?p.hash:0));$('cal-hash-line').setAttribute('points',calLine('hash',0,hashMax));
 const live=$('cal-live-state');live.className=`pill ${s.hardware_fault?'bad':calibrationActive?'warn':'ok'}`;live.textContent=s.hardware_fault?'FAULT':calibrationActive?'RUN':'LIVE'}
@@ -1029,7 +1033,7 @@ if(calibrationAbort)throw new Error('calibration stopped');setCalibrationFields(
 setStatus('calibration-status',`recovering at ${v} mV...`);await runtimeTune(calibrationTune(v));
 const s=await collectCalibrationSample(CAL_STEP_TIMEOUT_MS,CAL_STEP_SAMPLE_MS,`recovering at ${v} mV`),issue=calibrationTrendIssue(s,lastGoodSample);
 setStatus('calibration-status',`recovering ${v} mV: ${issue||'ok'} (${calibrationSampleSummary(s)})`,issue?'warn':'');if(!issue){result=v;break}}}
-const safeResult=Math.min(1370,result+CAL_SAFETY_MV);setCalibrationFields(safeResult);await runtimeTune(calibrationTune(safeResult));
+const safeResult=Math.min(coreTargetMaxMv,result+CAL_SAFETY_MV);setCalibrationFields(safeResult);await runtimeTune(calibrationTune(safeResult));
 try{setCalibrationTelemetry(await statusJson())}catch(_){}
 setCalibrationResult(safeResult);await runtimeTune(original);applyTuneFields(original);setVoltageOffset(calibrationOffsetMv);syncPreset();const off=calibrationOffsetMv;
 const resultReason=trendStart==null?`reached the calibration floor`:'performance recovered';setStatus('calibration-status',

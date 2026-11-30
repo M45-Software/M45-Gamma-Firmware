@@ -310,7 +310,7 @@ void construct_bm_job(const mining_notify *params, const uint8_t merkle_root[32]
     midstate_sha256_bin(midstate_data, sizeof(midstate_data), midstate);
     reverse_32bit_words(midstate, new_job->midstate);
 
-    if (version_mask == 0) {
+    if ((version_mask & (version_mask - 1u)) == 0) {
         new_job->num_midstates = 1;
         return;
     }
@@ -372,17 +372,12 @@ void extranonce_2_generate_bin(uint64_t extranonce_2, uint32_t length,
 
 uint32_t increment_bitmask(uint32_t value, uint32_t mask)
 {
-    if (mask == 0) {
-        return value;
+    for (uint32_t remaining = mask; remaining != 0; remaining &= remaining - 1u) {
+        const uint32_t bit = remaining & (0u - remaining);
+        value ^= bit;
+        if ((value & bit) != 0) {
+            break;
+        }
     }
-
-    const uint32_t carry = (value & mask) + (mask & -mask);
-    const uint32_t overflow = carry & ~mask;
-    uint32_t new_value = (value & ~mask) | (carry & mask);
-
-    if (overflow > 0) {
-        new_value = increment_bitmask(new_value, overflow << 1);
-    }
-
-    return new_value;
+    return value;
 }

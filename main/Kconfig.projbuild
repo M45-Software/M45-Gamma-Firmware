@@ -76,7 +76,7 @@ menu "M45 Firmware"
 
     config M45_BITAXE_ASIC_VOLTAGE_MV
         int "Build-time ASIC core voltage override (mV)"
-        range 500 1370
+        range 500 1450
         default 1150
 
     config M45_BITAXE_OLED_ENABLE

@@ -2446,7 +2446,8 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
                               M45_AUTO_CLOCK_MAX_WATTS_MAX) &&
         json_get_u16(json, "asic_frequency_mhz", &config->asic_frequency_mhz,
                      M45_ASIC_FREQUENCY_MIN_MHZ, M45_ASIC_FREQUENCY_MAX_MHZ) &&
-        json_get_u16(json, "asic_voltage_mv", &config->asic_voltage_mv, 500, 1370) &&
+        json_get_u16(json, "asic_voltage_mv", &config->asic_voltage_mv,
+                     m45_config_min_core_target_mv(), m45_config_max_core_target_mv()) &&
         json_get_optional_i16(json, "overclock_voltage_offset_mv",
                               &config->overclock_voltage_offset_mv, -500, 300) &&
         json_get_optional_bool(json, "asic_voltage_temp_compensation_enabled",
@@ -2492,7 +2493,7 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
                               &config->safety_asic_voltage_max_mv,
                               unrestricted_limits ? 0 : M45_SAFETY_ASIC_VOLTAGE_MAX_MIN_MV,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_ASIC_VOLTAGE_MAX_MAX_MV) &&
+                                                  : m45_config_max_core_safety_mv()) &&
         json_get_optional_u16(json, "limit_asic_temp_expected_max_c",
                               &config->safety_asic_temp_expected_max_c,
                               unrestricted_limits ? 0 : M45_SAFETY_ASIC_TEMP_EXPECTED_MAX_MIN_C,
@@ -2694,7 +2695,8 @@ static esp_err_t runtime_tune_handler(httpd_req_t *req)
                           &runtime->asic_frequency_mhz, M45_ASIC_FREQUENCY_MIN_MHZ,
                           M45_ASIC_FREQUENCY_MAX_MHZ) &&
         json_get_tune_u16(json, "voltage_mv", "asic_voltage_mv",
-                          &runtime->asic_voltage_mv, 500, 1370) &&
+                          &runtime->asic_voltage_mv,
+                          m45_config_min_core_target_mv(), m45_config_max_core_target_mv()) &&
         json_get_optional_bool(json, "asic_voltage_temp_compensation_enabled",
                                &runtime->asic_voltage_temp_compensation_enabled) &&
         json_get_optional_bool(json, "fan_override_enabled", &runtime->fan_override_enabled) &&
@@ -3507,7 +3509,7 @@ static void espminer_add_hashrate_monitor(cJSON *root,
                                                   : snapshot->expected_chip_count;
         const uint8_t domain_count =
             snapshot->stats.domain_count > 0 ? snapshot->stats.domain_count
-                                             : STRATUM_HASH_DOMAIN_COUNT;
+                                             : m45_board_profile_default()->family.asic.hash_domains;
         for (uint8_t asic = 0; asic < asic_count && asic < STRATUM_HASHRATE_MAX_ASICS;
              ++asic) {
             cJSON *asic_json = cJSON_CreateObject();
@@ -3761,6 +3763,7 @@ static esp_err_t espminer_system_asic_handler(httpd_req_t *req)
     };
     static const uint16_t ultra_voltage_options[] = {1100, 1150, 1200, 1250, 1300};
     static const uint16_t supra_voltage_options[] = {1100, 1150, 1166, 1200, 1250, 1300};
+    static const uint16_t max_voltage_options[] = {1100, 1150, 1200, 1250, 1300, 1350, 1400, 1450};
 
     cJSON *root = cJSON_CreateObject();
     if (root == NULL) {
@@ -3774,8 +3777,8 @@ static esp_err_t espminer_system_asic_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "swarmColor", "blue");
     cJSON_AddNumberToObject(root, "asicCount",
                             g_state != NULL ? g_state->DEVICE_CONFIG.family.asic_count : 1);
-    cJSON_AddNumberToObject(root, "hashDomains", STRATUM_HASH_DOMAIN_COUNT);
     const AsicConfig *asic = &m45_board_profile_default()->family.asic;
+    cJSON_AddNumberToObject(root, "hashDomains", asic->hash_domains);
     cJSON_AddNumberToObject(root, "defaultFrequency", m45_config_stock_frequency_mhz());
     if (asic->clock_preset_count != 0) {
         espminer_add_number_options(root, "frequencyOptions", asic->clock_presets_mhz,
@@ -3785,7 +3788,10 @@ static esp_err_t espminer_system_asic_handler(httpd_req_t *req)
                                     sizeof(frequency_options) / sizeof(frequency_options[0]));
     }
     cJSON_AddNumberToObject(root, "defaultVoltage", m45_config_stock_voltage_mv());
-    if (asic->model == M45_ASIC_BM1366) {
+    if (asic->model == M45_ASIC_BM1397) {
+        espminer_add_number_options(root, "voltageOptions", max_voltage_options,
+                                    sizeof(max_voltage_options) / sizeof(max_voltage_options[0]));
+    } else if (asic->model == M45_ASIC_BM1366) {
         espminer_add_number_options(root, "voltageOptions", ultra_voltage_options,
                                     sizeof(ultra_voltage_options) / sizeof(ultra_voltage_options[0]));
     } else if (asic->model == M45_ASIC_BM1368) {
@@ -4168,7 +4174,8 @@ static bool espminer_apply_patch_json(cJSON *json, m45_config_t *config)
                                        M45_ASIC_FREQUENCY_MIN_MHZ,
                                        M45_ASIC_FREQUENCY_MAX_MHZ) &&
         espminer_json_get_optional_u16(json, "coreVoltage", &config->asic_voltage_mv,
-                                       500, 1370) &&
+                                       m45_config_min_core_target_mv(),
+                                       m45_config_max_core_target_mv()) &&
         espminer_json_get_optional_u16(json, "manualFanSpeed",
                                        &config->fan_override_percent, 0, 100) &&
         espminer_json_get_optional_u16(json, "temptarget",

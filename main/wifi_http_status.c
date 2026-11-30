@@ -494,6 +494,8 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"input_current_limit_a\":%.2f,"
                  "\"core_adc_v\":%.3f,"
                  "\"core_target_min_mv\":%u,"
+                 "\"core_target_max_mv\":%u,"
+                 "\"core_safety_max_mv\":%u,"
                  "\"asic_power_switch\":%s,"
                  "\"power_fault\":%u,"
                  "\"hardware_fault\":%s,"
@@ -618,6 +620,7 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  (unsigned)board->input_power_limit_w,
                  input_meter ? (float)board->input_power_limit_w / board->family.nominal_input_volts : 0.0f,
                  have_input ? power->read_vout : 0.0f, (unsigned)m45_config_min_core_target_mv(),
+                 (unsigned)m45_config_max_core_target_mv(), (unsigned)m45_config_max_core_safety_mv(),
                  !input_meter || board->asic_enable ? "true" : "false",
                  context->state->SYSTEM_MODULE.power_fault,
                  context->state->SYSTEM_MODULE.hardware_fault ? "true" : "false",
