@@ -44,6 +44,7 @@ idf_component_register(
         "bitaxe_hw.c"
         "bitmain_asic.c"
         "bm1370.c"
+        "m45_board_profile.c"
         "m45_config.c"
         "m45_auto_clock_voltage.c"
         "m45_backup_pools.c"

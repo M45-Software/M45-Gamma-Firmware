@@ -8,34 +8,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/semphr.h"
+#include "m45_board_profile.h"
 #include "mining.h"
 #include "m45_config.h"
 #include "m45_fault_log.h"
-
-typedef struct {
-    const char *name;
-    uint16_t difficulty;
-    uint16_t core_count;
-    uint16_t small_core_count;
-    uint16_t default_asic_timeout;
-} AsicConfig;
-
-typedef struct {
-    const char *name;
-    AsicConfig asic;
-    uint8_t asic_count;
-} FamilyConfig;
-
-typedef struct {
-    const char *board_version;
-    FamilyConfig family;
-    bool EMC2101 : 1;
-    bool TPS546 : 1;
-    uint8_t emc_ideality_factor;
-    uint8_t emc_beta_compensation;
-    int8_t temp_offset;
-    uint16_t power_consumption_target;
-} DeviceConfig;
 
 typedef struct {
     float fan_perc;
@@ -91,17 +67,3 @@ typedef struct {
 
     bool ASIC_initalized;
 } GlobalState;
-
-static const AsicConfig ASIC_BM1370 = {
-    .name = "BM1370",
-    .difficulty = 256,
-    .core_count = 128,
-    .small_core_count = 2040,
-    .default_asic_timeout = 500,
-};
-
-static const FamilyConfig FAMILY_GAMMA = {
-    .name = "Gamma",
-    .asic = ASIC_BM1370,
-    .asic_count = 1,
-};

@@ -2122,15 +2122,8 @@ void bitaxe_gamma602_init_state(GlobalState *state)
     memset(state, 0, sizeof(*state));
     TPS546_set_read_event_callback(log_tps_driver_read_event, state);
 
-    state->DEVICE_CONFIG = (DeviceConfig) {
-        .board_version = "602",
-        .family = FAMILY_GAMMA,
-        .EMC2101 = true,
-        .emc_ideality_factor = 0x24,
-        .emc_beta_compensation = 0x00,
-        .TPS546 = true,
-        .power_consumption_target = 22,
-    };
+    const DeviceConfig *profile = m45_config_board_profile();
+    state->DEVICE_CONFIG = *(profile != NULL ? profile : m45_board_profile_default());
     const m45_config_t *config = m45_config_get();
     state->POWER_MANAGEMENT_MODULE.frequency_value =
         (float)m45_config_effective_asic_frequency_mhz(config);
@@ -2180,7 +2173,7 @@ esp_err_t bitaxe_gamma602_prepare_io(void)
 esp_err_t bitaxe_gamma602_boot_fan_max(void)
 {
     set_hw_status("fan max");
-    ESP_LOGI(TAG, "setting EMC2101 fan to max before NVS, display, network, and TPS546");
+    ESP_LOGI(TAG, "setting EMC2101 fan to max before display, network, and TPS546");
     return bitaxe_fan_boot_max();
 }
 

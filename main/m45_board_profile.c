@@ -1,0 +1,116 @@
+#include "m45_board_profile.h"
+
+#include <stddef.h>
+#include <string.h>
+
+/* Adapted from bitaxeorg/ESP-Miner v2.15.4, main/device_config.h (GPL-3.0). */
+static const AsicConfig ASIC_MAX = {M45_ASIC_BM1397, "BM1397", 425, 1400, 256, 168, 672, 20};
+static const AsicConfig ASIC_ULTRA = {M45_ASIC_BM1366, "BM1366", 485, 1200, 256, 112, 894, 2000};
+static const AsicConfig ASIC_SUPRA = {M45_ASIC_BM1368, "BM1368", 490, 1166, 256, 80, 1276, 500};
+static const AsicConfig ASIC_GAMMA = {M45_ASIC_BM1370, "BM1370", 525, 1150, 256, 128, 2040, 500};
+static const AsicConfig ASIC_GAMMA_DUO = {M45_ASIC_BM1370, "BM1370", 400, 1150, 256, 128, 2040, 500};
+static const AsicConfig ASIC_GAMMA_HEX = {M45_ASIC_BM1370, "BM1370", 690, 1200, 256, 128, 2040, 500};
+static const AsicConfig ASIC_NAJA_DUO = {M45_ASIC_BM1373, "BM1372/BM1373", 327, 1000, 256, 128, 6725, 500};
+
+static const FamilyConfig FAMILY_MAX = {"Max", ASIC_MAX, 1, 1, 5};
+static const FamilyConfig FAMILY_ULTRA = {"Ultra", ASIC_ULTRA, 1, 1, 5};
+static const FamilyConfig FAMILY_HEX = {"Hex", ASIC_ULTRA, 6, 3, 12};
+static const FamilyConfig FAMILY_SUPRA = {"Supra", ASIC_SUPRA, 1, 1, 5};
+static const FamilyConfig FAMILY_GAMMA = {"Gamma", ASIC_GAMMA, 1, 1, 5};
+static const FamilyConfig FAMILY_GAMMA_DUO = {"GammaDuo", ASIC_GAMMA_DUO, 2, 1, 5};
+static const FamilyConfig FAMILY_SUPRA_HEX = {"SupraHex", ASIC_SUPRA, 6, 3, 12};
+static const FamilyConfig FAMILY_GAMMA_TURBO = {"GammaTurbo", ASIC_GAMMA, 2, 1, 12};
+static const FamilyConfig FAMILY_NAJA_DUO = {"NajaDuo", ASIC_NAJA_DUO, 2, 2, 12};
+static const FamilyConfig FAMILY_GAMMA_HEX = {"GammaHex", ASIC_GAMMA_HEX, 6, 2, 12};
+
+#define ORIGINAL_BOARD(version, board_family, fan_controller, power_topology, watts) \
+    .board_version = version, .family = board_family, .pinout = M45_PINOUT_ORIGINAL, \
+    .fan = fan_controller, .power = power_topology, .power_consumption_target = watts
+#define LEGACY_MAX(version) \
+    {ORIGINAL_BOARD(version, FAMILY_MAX, M45_FAN_EMC2101, M45_POWER_DS4432U_INA260, 12), \
+     .plug_sense = true, .asic_enable = true}
+#define LEGACY_ULTRA(version, enable_pin) \
+    {ORIGINAL_BOARD(version, FAMILY_ULTRA, M45_FAN_EMC2101, M45_POWER_DS4432U_INA260, 12), \
+     .plug_sense = true, .asic_enable = enable_pin, .emc_internal_temp = true, .temp_offset = 5}
+#define LEGACY_SUPRA(version) \
+    {ORIGINAL_BOARD(version, FAMILY_SUPRA, M45_FAN_EMC2101, M45_POWER_DS4432U_INA260, 12), \
+     .plug_sense = true, .asic_enable = true, .emc_internal_temp = true, .temp_offset = 5}
+#define HEX_BOARD(version, board_family, watts) \
+    {ORIGINAL_BOARD(version, board_family, M45_FAN_EMC2302, M45_POWER_TPS546, watts), \
+     .tmp1075 = true, .temp_offset = 10}
+#define GAMMA_BOARD(version, board_family, watts) \
+    {ORIGINAL_BOARD(version, board_family, M45_FAN_EMC2101, M45_POWER_TPS546, watts), \
+     .emc_ideality_factor = 0x24}
+
+static const DeviceConfig boards[] = {
+    LEGACY_MAX("2.2"),
+    LEGACY_MAX("102"),
+    LEGACY_ULTRA("0.11", true),
+    LEGACY_ULTRA("201", true),
+    LEGACY_ULTRA("202", true),
+    LEGACY_ULTRA("203", true),
+    LEGACY_ULTRA("204", false),
+    LEGACY_ULTRA("205", true),
+    {ORIGINAL_BOARD("207", FAMILY_ULTRA, M45_FAN_EMC2101, M45_POWER_TPS546, 12)},
+    HEX_BOARD("302", FAMILY_HEX, 40),
+    HEX_BOARD("303", FAMILY_HEX, 40),
+    LEGACY_SUPRA("400"),
+    LEGACY_SUPRA("401"),
+    {ORIGINAL_BOARD("402", FAMILY_SUPRA, M45_FAN_EMC2101, M45_POWER_TPS546, 8)},
+    {ORIGINAL_BOARD("403", FAMILY_SUPRA, M45_FAN_EMC2101, M45_POWER_TPS546, 8)},
+    GAMMA_BOARD("600", FAMILY_GAMMA, 19),
+    GAMMA_BOARD("601", FAMILY_GAMMA, 19),
+    GAMMA_BOARD("602", FAMILY_GAMMA, 22),
+    GAMMA_BOARD("603", FAMILY_GAMMA, 22),
+    GAMMA_BOARD("650", FAMILY_GAMMA_DUO, 35),
+    HEX_BOARD("701", FAMILY_SUPRA_HEX, 90),
+    HEX_BOARD("702", FAMILY_SUPRA_HEX, 90),
+    {ORIGINAL_BOARD("801", FAMILY_GAMMA_TURBO, M45_FAN_EMC2103, M45_POWER_TPS546, 36),
+     .temp_flip = true},
+    {.board_version = "1201", .family = FAMILY_NAJA_DUO, .pinout = M45_PINOUT_COLOR,
+     .fan = M45_FAN_EMC2103, .power = M45_POWER_TPS546, .asic_enable = true,
+     .asic_enable_active_high = true, .emc_ideality_factor = 0x17,
+     .emc_beta_compensation = 0x10, .power_consumption_target = 50},
+    {.board_version = "1300", .family = FAMILY_GAMMA_HEX, .pinout = M45_PINOUT_COLOR,
+     .fan = M45_FAN_EMC2103, .power = M45_POWER_TPS546, .asic_enable = true,
+     .asic_enable_active_high = true, .emc_direct_pwm = true, .temp_flip = true,
+     .display_flip = true, .power_consumption_target = 140},
+};
+
+const DeviceConfig *m45_board_profile_find(const char *board_version)
+{
+    if (board_version != NULL) {
+        for (size_t i = 0; i < sizeof(boards) / sizeof(boards[0]); ++i) {
+            if (strcmp(board_version, boards[i].board_version) == 0) {
+                return &boards[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+const DeviceConfig *m45_board_profile_default(void)
+{
+    return m45_board_profile_find("602");
+}
+
+const DeviceConfig *m45_board_profile_resolve(const char *recorded_board,
+                                             const char *axeos_board)
+{
+    if (recorded_board != NULL && axeos_board != NULL &&
+        strcmp(recorded_board, axeos_board) != 0) {
+        return NULL;
+    }
+    if (axeos_board != NULL) {
+        return m45_board_profile_find(axeos_board);
+    }
+    if (recorded_board != NULL) {
+        return m45_board_profile_find(recorded_board);
+    }
+    return m45_board_profile_default();
+}
+
+bool m45_board_profile_has_backend(const DeviceConfig *profile)
+{
+    return profile != NULL && profile == m45_board_profile_default();
+}

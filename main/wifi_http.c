@@ -1514,6 +1514,9 @@ static esp_err_t apply_frequency_setting(uint16_t frequency_mhz)
 static esp_err_t apply_hardware_settings(const m45_config_t *old_config,
                                          const m45_config_t *new_config)
 {
+    if (!m45_config_hardware_identity_allowed()) {
+        return ESP_OK;
+    }
     const float asic_temp_c = g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.chip_temp_avg
                                               : 0.0f;
     const uint16_t old_voltage_mv = current_asic_voltage_mv(old_config, asic_temp_c);
@@ -2803,6 +2806,9 @@ static esp_err_t apply_asic_power_via_worker(bool enabled, bool manage_fan)
 
 static esp_err_t asic_power_handler(httpd_req_t *req)
 {
+    if (!m45_config_hardware_identity_allowed()) {
+        return send_json_error(req, "409 Conflict", "unsupported board");
+    }
     if (req->content_len <= 0 || req->content_len > 128) {
         httpd_resp_set_status(req, "413 Payload Too Large");
         return httpd_resp_sendstr(req, "{\"error\":\"invalid size\"}");

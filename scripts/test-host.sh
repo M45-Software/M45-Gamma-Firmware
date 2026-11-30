@@ -13,6 +13,7 @@ for test_script in \
     python3 "$test_script"
 done
 for test_script in \
+    tests/run-board-profiles.sh \
     tests/run-fault-diagnostics.sh \
     tests/run-tps-readback.sh \
     tests/run-chip-detection.sh; do

@@ -58,7 +58,27 @@ This firmware targets Bitaxe Gamma 602 hardware:
 - EMC2101 fan controller on the Bitaxe I2C bus.
 - SSD1306 OLED at `0x3c`, `128x32`, on the Bitaxe I2C bus.
 
-Other boards may need source changes before they are safe to run.
+The experimental hardware branch recognizes the built-in profiles from
+[ESP-Miner v2.15.4](https://github.com/bitaxeorg/ESP-Miner/tree/d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80).
+Gamma 602 is currently the only profile with an enabled hardware backend.
+
+| Family | Board IDs | ASICs | Power control | Cooling and ASIC temperature |
+| --- | --- | --- | --- | --- |
+| Max | `2.2`, `102` | 1 × BM1397 | DS4432U, INA260 | EMC2101 |
+| Ultra | `0.11`, `201`, `202`, `203`, `204`, `205` | 1 × BM1366 | DS4432U, INA260 | EMC2101 internal |
+| Ultra | `207` | 1 × BM1366 | TPS546 | EMC2101 |
+| Hex | `302`, `303` | 6 × BM1366 | TPS546, 12 V input | EMC2302, TMP1075 |
+| Supra | `400`, `401` | 1 × BM1368 | DS4432U, INA260 | EMC2101 internal |
+| Supra | `402`, `403` | 1 × BM1368 | TPS546 | EMC2101 |
+| Gamma | `600`, `601`, `602`, `603` | 1 × BM1370 | TPS546 | EMC2101 |
+| Gamma Duo | `650` | 2 × BM1370XP | TPS546 | EMC2101 |
+| Supra Hex | `701`, `702` | 6 × BM1368 | TPS546, 12 V input | EMC2302, TMP1075 |
+| Gamma Turbo | `801` | 2 × BM1370 | TPS546, 12 V input | EMC2103 |
+| Naja Duo | `1201` | 2 × BM1372/BM1373 | TPS546, two voltage domains, 12 V input | EMC2103 |
+| Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 |
+
+The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
+display. Physical validation of the experimental branch is pending.
 
 ### First Boot
 
@@ -125,14 +145,15 @@ with a required semantic version such as `v0.1.0`; that version is embedded in
 the application and written to `canonical-releases.json`. GitHub Pages is the
 only update channel for v0.1.0 and later.
 
-The AxeOS settings importer runs only when no M45 configuration exists. It reads
-stock settings from AxeOS's `main` NVS namespace and leaves that namespace
-unchanged. If the imported AxeOS board identity is missing or is not `602`, M45
-still starts Wi-Fi and its dashboard but keeps the ASIC disabled. The OLED
-identifies the unsupported board; pressing BOOT at that screen, or choosing
-**Return to AxeOS** in the dashboard, boots a validated retained `esp-miner`
-application partition. A fresh full flash with erased settings is treated as an
-explicit Gamma 602 installation.
+The AxeOS settings importer runs only when no M45 configuration exists. M45
+checks the board identity in the AxeOS `main` NVS namespace on every boot and
+compares it with any recorded identity. It reads that namespace without writing
+to it. An unsupported, unknown, or conflicting identity starts Wi-Fi and its
+dashboard with ASIC controls disabled. On recognized boards with the original
+pinout, an available OLED shows the recovery prompt. Press BOOT at that prompt
+or choose **Return to AxeOS** in the dashboard to boot a validated retained
+`esp-miner` application partition. A fresh full flash with erased settings is
+treated as an explicit Gamma 602 installation.
 
 OTA images carry a Gamma 602 board identity and a configuration epoch. Firmware
 release numbers may move forward or backward. When installing firmware with an

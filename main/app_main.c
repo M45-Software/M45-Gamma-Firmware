@@ -5,6 +5,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "i2c_bitaxe.h"
 #include "m45_config.h"
 #include "m45_backup_pools.h"
 #include "m45_fault_log.h"
@@ -47,19 +48,28 @@ void app_main(void)
 {
     m45_log_buffer_init();
 
-    ESP_ERROR_CHECK(bitaxe_gamma602_prepare_io());
-    esp_err_t ret = bitaxe_gamma602_boot_fan_max();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "early boot fan max failed: %s", esp_err_to_name(ret));
-    }
-
-    ret = nvs_flash_init();
+    esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
     ESP_ERROR_CHECK(m45_config_load());
+
+    const DeviceConfig *profile = m45_config_board_profile();
+    const bool hardware_allowed = m45_board_profile_has_backend(profile);
+    bool have_display_bus = false;
+    if (hardware_allowed) {
+        ESP_ERROR_CHECK(bitaxe_gamma602_prepare_io());
+        have_display_bus = true;
+        ret = bitaxe_gamma602_boot_fan_max();
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "early boot fan max failed: %s", esp_err_to_name(ret));
+        }
+    } else if (profile != NULL && profile->pinout == M45_PINOUT_ORIGINAL) {
+        have_display_bus = i2c_bitaxe_init() == ESP_OK;
+    }
+
     ret = m45_backup_pools_load();
     if (ret != ESP_OK) {
         m45_backup_pools_clear_runtime();
@@ -74,39 +84,43 @@ void app_main(void)
     ESP_ERROR_CHECK(bitaxe_gamma602_telemetry_extrema_init());
     bitaxe_gamma602_init_state(&g_state);
 
-    ret = bitaxe_gamma602_start_fan(&g_state);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "early fan init failed: %s", esp_err_to_name(ret));
-    }
-
-    ret = m45_oled_init();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "OLED unavailable: %s", esp_err_to_name(ret));
-    } else {
-        const m45_oled_recovery_action_t recovery = m45_oled_recovery_action();
-        if (recovery == M45_OLED_RECOVERY_FACTORY_RESET) {
-            ESP_LOGW(TAG, "BOOT button recovery requested; erasing saved settings");
-            ESP_ERROR_CHECK(m45_config_factory_reset());
-            m45_oled_show_factory_reset();
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            esp_restart();
+    if (hardware_allowed) {
+        ret = bitaxe_gamma602_start_fan(&g_state);
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "early fan init failed: %s", esp_err_to_name(ret));
         }
-        m45_oled_start_status_task(&g_state);
-    }
-
-    ESP_ERROR_CHECK(wifi_http_start(&g_state));
-
-    if (!m45_config_hardware_identity_allowed()) {
+    } else {
         g_state.SYSTEM_MODULE.hardware_fault = true;
-        g_state.ASIC_initalized = false;
         snprintf(g_state.SYSTEM_MODULE.hardware_fault_msg,
                  sizeof(g_state.SYSTEM_MODULE.hardware_fault_msg),
-                 "AxeOS board %s is not Gamma 602",
+                 "AxeOS board %s has no matching M45 hardware backend",
                  m45_config_imported_board_version());
         ESP_LOGE(TAG, "%s; ASIC startup blocked",
                  g_state.SYSTEM_MODULE.hardware_fault_msg);
         (void)m45_fault_log_record(g_state.SYSTEM_MODULE.hardware_fault_msg);
-    } else if (xTaskCreate(hardware_task, "hardware", 8192, &g_state, 8, NULL) != pdPASS) {
+    }
+
+    if (have_display_bus) {
+        ret = m45_oled_init();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "OLED unavailable: %s", esp_err_to_name(ret));
+        } else {
+            const m45_oled_recovery_action_t recovery = m45_oled_recovery_action();
+            if (recovery == M45_OLED_RECOVERY_FACTORY_RESET) {
+                ESP_LOGW(TAG, "BOOT button recovery requested; erasing saved settings");
+                ESP_ERROR_CHECK(m45_config_factory_reset());
+                m45_oled_show_factory_reset();
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                esp_restart();
+            }
+            m45_oled_start_status_task(&g_state);
+        }
+    }
+
+    ESP_ERROR_CHECK(wifi_http_start(&g_state));
+
+    if (hardware_allowed &&
+        xTaskCreate(hardware_task, "hardware", 8192, &g_state, 8, NULL) != pdPASS) {
         ESP_LOGE(TAG, "failed to start hardware task");
     }
 }

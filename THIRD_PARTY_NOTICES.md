@@ -3,11 +3,14 @@
 ## bitaxeorg/esp-miner
 
 This firmware uses BM1370 hardware/protocol details from `bitaxeorg/esp-miner`.
-No esp-miner source files are currently vendored or compiled.
+The board registry in `main/m45_board_profile.c` adapts built-in hardware
+profiles from ESP-Miner v2.15.4, commit
+`d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80`.
 
 - Upstream: [https://github.com/bitaxeorg/esp-miner](https://github.com/bitaxeorg/esp-miner)
 - Upstream license: GPL-3.0
 - License text: `LICENSES/esp-miner-GPL-3.0.txt`
+- Profile source: [`main/device_config.h`](https://github.com/bitaxeorg/ESP-Miner/blob/d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80/main/device_config.h)
 
 Hardware/protocol details used from this upstream project:
 

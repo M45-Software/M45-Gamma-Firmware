@@ -15,7 +15,6 @@
 
 #define M45_CONFIG_NAMESPACE "m45"
 #define M45_AXEOS_CONFIG_NAMESPACE "main"
-#define M45_AXEOS_BOARD_VERSION "602"
 #define M45_IMPORTED_BOARD_KEY "source_board"
 #define M45_DEFAULT_HOSTNAME_BASE "M45-Firmware"
 #define M45_LEGACY_HOSTNAME_BASE "m45-bitaxe"
@@ -65,6 +64,8 @@ static pthread_key_t g_config_snapshot_key;
 static int g_config_snapshot_key_error;
 static char g_imported_board_version[16];
 static bool g_imported_board_identity_present;
+static char g_axeos_board_version[sizeof(g_imported_board_version)];
+static bool g_axeos_board_identity_present;
 
 static void sanitize_config(m45_config_t *config);
 
@@ -317,6 +318,31 @@ static bool axeos_namespace_has_config(nvs_handle_t nvs)
            nvs_find_key(nvs, "stratumurl", NULL) == ESP_OK;
 }
 
+static void read_axeos_board_identity(void)
+{
+    g_axeos_board_identity_present = false;
+    g_axeos_board_version[0] = '\0';
+
+    nvs_handle_t nvs;
+    const esp_err_t err = nvs_open(M45_AXEOS_CONFIG_NAMESPACE, NVS_READONLY, &nvs);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return;
+    }
+    if (err != ESP_OK) {
+        g_axeos_board_identity_present = true;
+        strlcpy(g_axeos_board_version, "unknown", sizeof(g_axeos_board_version));
+        ESP_LOGW(TAG, "AxeOS board identity unavailable: %s", esp_err_to_name(err));
+        return;
+    }
+
+    g_axeos_board_identity_present = true;
+    if (!read_string(nvs, "boardversion", g_axeos_board_version,
+                     sizeof(g_axeos_board_version))) {
+        strlcpy(g_axeos_board_version, "unknown", sizeof(g_axeos_board_version));
+    }
+    nvs_close(nvs);
+}
+
 static void import_pool_url(char *destination, size_t destination_size,
                             const char *source)
 {
@@ -444,9 +470,8 @@ static bool import_axeos_config(m45_config_t *config)
     }
 
     g_imported_board_identity_present = true;
-    strlcpy(g_imported_board_version, "unknown", sizeof(g_imported_board_version));
-    (void)read_string(nvs, "boardversion", g_imported_board_version,
-                      sizeof(g_imported_board_version));
+    strlcpy(g_imported_board_version, g_axeos_board_version,
+            sizeof(g_imported_board_version));
     (void)read_string(nvs, "wifissid", config->wifi_ssid,
                       sizeof(config->wifi_ssid));
     (void)read_string(nvs, "wifipass", config->wifi_password,
@@ -462,14 +487,23 @@ static bool import_axeos_config(m45_config_t *config)
     return true;
 }
 
+const DeviceConfig *m45_config_board_profile(void)
+{
+    return m45_board_profile_resolve(
+        g_imported_board_identity_present ? g_imported_board_version : NULL,
+        g_axeos_board_identity_present ? g_axeos_board_version : NULL);
+}
+
 bool m45_config_hardware_identity_allowed(void)
 {
-    return !g_imported_board_identity_present ||
-           strcmp(g_imported_board_version, M45_AXEOS_BOARD_VERSION) == 0;
+    return m45_board_profile_has_backend(m45_config_board_profile());
 }
 
 const char *m45_config_imported_board_version(void)
 {
+    if (g_axeos_board_identity_present) {
+        return g_axeos_board_version;
+    }
     return g_imported_board_identity_present ? g_imported_board_version : "";
 }
 
@@ -731,6 +765,7 @@ esp_err_t m45_config_load(void)
     set_defaults(&loaded);
     g_imported_board_identity_present = false;
     g_imported_board_version[0] = '\0';
+    read_axeos_board_identity();
 
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(M45_CONFIG_NAMESPACE, NVS_READWRITE, &nvs);
@@ -757,6 +792,9 @@ esp_err_t m45_config_load(void)
     if (read_string(nvs, M45_IMPORTED_BOARD_KEY, g_imported_board_version,
                     sizeof(g_imported_board_version))) {
         g_imported_board_identity_present = true;
+    } else if (nvs_find_key(nvs, M45_IMPORTED_BOARD_KEY, NULL) == ESP_OK) {
+        g_imported_board_identity_present = true;
+        strlcpy(g_imported_board_version, "unknown", sizeof(g_imported_board_version));
     }
     if (stored_schema > M45_CONFIG_SCHEMA_VERSION) {
         ESP_LOGW(TAG, "stored config schema %lu is newer than supported schema %lu; erasing settings",
@@ -1190,6 +1228,9 @@ esp_err_t m45_config_factory_reset(void)
     }
     if (err == ESP_OK) {
         err = nvs_set_str(nvs, "wifi_pass", "");
+    }
+    if (err == ESP_OK && g_imported_board_identity_present) {
+        err = nvs_set_str(nvs, M45_IMPORTED_BOARD_KEY, g_imported_board_version);
     }
     if (err == ESP_OK) {
         err = nvs_commit(nvs);

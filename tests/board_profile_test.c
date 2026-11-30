@@ -1,0 +1,52 @@
+#include <assert.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "m45_board_profile.h"
+
+int main(void)
+{
+    static const char *const upstream_boards[] = {
+        "2.2", "102", "0.11", "201", "202", "203", "204", "205", "207",
+        "302", "303", "400", "401", "402", "403", "600", "601", "602",
+        "603", "650", "701", "702", "801", "1201", "1300",
+    };
+    for (size_t i = 0; i < sizeof(upstream_boards) / sizeof(upstream_boards[0]); ++i) {
+        const DeviceConfig *profile = m45_board_profile_find(upstream_boards[i]);
+        assert(profile != NULL);
+        assert(strcmp(profile->board_version, upstream_boards[i]) == 0);
+        assert(m45_board_profile_resolve(NULL, upstream_boards[i]) == profile);
+        assert(m45_board_profile_resolve(upstream_boards[i], NULL) == profile);
+        assert(m45_board_profile_has_backend(profile) ==
+               (strcmp(upstream_boards[i], "602") == 0));
+    }
+
+    const DeviceConfig *gamma = m45_board_profile_default();
+    assert(gamma == m45_board_profile_resolve(NULL, NULL));
+    assert(gamma == m45_board_profile_resolve("602", "602"));
+    assert(m45_board_profile_resolve("602", "603") == NULL);
+    assert(m45_board_profile_resolve("1300", "602") == NULL);
+    assert(m45_board_profile_resolve("unknown", "602") == NULL);
+    assert(m45_board_profile_resolve(NULL, "") == NULL);
+    assert(m45_board_profile_resolve(NULL, "000") == NULL);
+    assert(!m45_board_profile_has_backend(NULL));
+    assert(gamma->power == M45_POWER_TPS546);
+    assert(gamma->fan == M45_FAN_EMC2101);
+    assert(gamma->family.asic_count == 1);
+    assert(gamma->family.asic.stock_frequency_mhz == 525);
+    assert(gamma->family.asic.stock_voltage_mv == 1150);
+
+    const DeviceConfig *legacy_ultra = m45_board_profile_find("204");
+    assert(legacy_ultra->plug_sense && !legacy_ultra->asic_enable);
+    assert(legacy_ultra->power == M45_POWER_DS4432U_INA260);
+    const DeviceConfig *supra_hex = m45_board_profile_find("702");
+    assert(supra_hex->family.asic_count == 6 && supra_hex->family.voltage_domains == 3);
+    assert(supra_hex->family.nominal_input_volts == 12 && supra_hex->tmp1075);
+    const DeviceConfig *naja = m45_board_profile_find("1201");
+    assert(naja->pinout == M45_PINOUT_COLOR && naja->asic_enable_active_high);
+    assert(naja->family.asic.model == M45_ASIC_BM1373 && naja->family.voltage_domains == 2);
+
+    puts("Board profile registry, identity matching, and backend gate passed.");
+    return 0;
+}

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "m45_board_profile.h"
 
 #define M45_WIFI_SSID_MAX 32
 #define M45_WIFI_PASSWORD_MAX 64
@@ -126,6 +127,7 @@ typedef struct {
 } m45_config_t;
 
 esp_err_t m45_config_load(void);
+const DeviceConfig *m45_config_board_profile(void);
 bool m45_config_hardware_identity_allowed(void);
 const char *m45_config_imported_board_version(void);
 esp_err_t m45_config_save(const m45_config_t *config);
