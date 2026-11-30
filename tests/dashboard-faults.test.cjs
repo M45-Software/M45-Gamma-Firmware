@@ -102,6 +102,38 @@ test('board profiles supply stock tuning, calibration, and voltage input precisi
   }
 });
 
+test('12 V profiles change default limits and allowed input without overwriting saved values', () => {
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, {value: '', classList: {toggle() {}}});
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    $: get,
+    n: (value, precision) => Number(value).toFixed(precision),
+    setVal: (id, value) => { get(id).value = value; },
+  });
+  vm.runInContext('let coreSafetyMaxMv=1400;'+
+    section('const LIMIT_DEFAULTS=', 'const REFRESH_WARN_MS=')+
+    section('function setLimitRangeMode(', 'function syncPoolDifficulty('), context);
+  get('limit-input-voltage-min').value = 11200;
+  context.updatePowerProfile({power_profile: {
+    vin_stop_low_mv: 11000, vin_watch_low_mv: 11500, vin_watch_high_mv: 13200,
+    vin_stop_high_mv: 14800, vin_stop_low_min_mv: 11000, vin_stop_low_max_mv: 12000,
+    vin_stop_high_min_mv: 12000, core_min_mv: 835, iout_warn_da: 250, iout_fault_da: 300,
+  }});
+  assert.equal(get('limit-input-voltage-min').value, 11200);
+  assert.equal(get('limit-input-voltage-min').min, 11000);
+  assert.equal(get('limit-input-voltage-max').max, 14800);
+  assert.equal(get('limit-iout-fault').max, 30);
+  context.setDefaultLimits();
+  assert.equal(get('limit-input-voltage-min').value, 11000);
+  assert.equal(get('limit-input-voltage-expected-min').value, 11500);
+  assert.equal(get('limit-input-voltage-max').value, 14800);
+  assert.equal(get('limit-asic-voltage-min').value, 835);
+  assert.equal(get('limit-iout-fault').value, '30.0');
+});
+
 test('failed ASIC startup shows the reason and permits a manual retry', () => {
   const ui = dashboard();
   ui.status(stopped);

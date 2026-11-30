@@ -78,7 +78,8 @@ static void reset(unsigned frequency, unsigned millivolts) {
 }
 static void step(unsigned now, float temp) {
     tick = now;
-    averaged.read_vout = g_commanded_voltage_mv / 1000.0f;
+    averaged.read_vout = g_commanded_voltage_mv / 1000.0f *
+                         state.DEVICE_CONFIG.family.voltage_domains;
     assert(apply_auto_clock_control(&state, temp, temp, &averaged, raw.read_vin) == ESP_OK);
 }
 static void guard_tests(void) {
@@ -165,6 +166,26 @@ static void max_tests(void)
     assert(auto_clock_base_voltage_mv(400, -500) == 1100);
 }
 
+static void twelve_volt_tests(bool supra_hex)
+{
+    const unsigned stock_mv = supra_hex ? 1166 : 1150;
+    const unsigned stock_mhz = supra_hex ? 490 : 525;
+    reset(stock_mhz, stock_mv);
+    set_default_safety_limits(&config);
+    assert(config.safety_input_voltage_min_mv == (supra_hex ? 11000 : 10500));
+    assert(config.safety_input_voltage_expected_min_mv == (supra_hex ? 11500 : 11000));
+    assert(config.safety_input_voltage_expected_max_mv == 13200);
+    assert(config.safety_input_voltage_max_mv == 14800);
+    assert(config.safety_asic_voltage_min_mv == (supra_hex ? 835 : 1000));
+    assert(config.safety_iout_fault_deciamps == (supra_hex ? 300 : 550));
+    averaged.read_vin = raw.read_vin = 12.05f;
+    step(100, 60);
+    assert(!g_auto_clock_status.input_voltage_limited);
+    raw.read_vin = supra_hex ? 11.49f : 10.99f;
+    step(150, 60);
+    assert(g_auto_clock_status.input_voltage_limited);
+}
+
 int main(void) {
     guard_tests();
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, "650") == 0) {
@@ -180,6 +201,11 @@ int main(void) {
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, "2.2") == 0) {
         max_tests();
         puts("Max stock tuning, clock presets and voltage bounds passed");
+        return 0;
+    }
+    if (strcmp(M45_FIRMWARE_BOARD_VERSION, "702") == 0 || strcmp(M45_FIRMWARE_BOARD_VERSION, "801") == 0) {
+        twelve_volt_tests(strcmp(M45_FIRMWARE_BOARD_VERSION, "702") == 0);
+        puts("12 V board stock limits and Auto Clock input guard passed");
         return 0;
     }
     reset(850, 1150);

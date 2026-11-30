@@ -47,6 +47,7 @@ idf_component_register(
         "bm1370.c"
         "bm1397.c"
         "m45_asic_driver.c"
+        "m45_aux_thermal.c"
         "m45_board_profile.c"
         "m45_config.c"
         "m45_auto_clock_voltage.c"

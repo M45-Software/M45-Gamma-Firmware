@@ -16,6 +16,7 @@
 
 #define STATUS_JSON_BUFFER_SIZE (32 * 1024)
 #define CLOCK_PRESETS_JSON_SIZE 256
+#define DOMAIN_HASHRATES_JSON_SIZE 1024
 
 
 typedef struct {
@@ -31,7 +32,7 @@ typedef struct {
     char clock_presets_json[CLOCK_PRESETS_JSON_SIZE];
     char auto_clock_hold_reason[128];
     char tps546_model[24];
-    char domain_hashrates_json[512];
+    char domain_hashrates_json[DOMAIN_HASHRATES_JSON_SIZE];
     char pool_statuses_json[4096];
     stratum_share_event_t share_events[STRATUM_SHARE_EVENT_MAX];
     char share_events_json[2048];
@@ -44,7 +45,9 @@ _Static_assert(sizeof(((status_handler_scratch_t *)0)->hardware_fault_msg) >=
                2 * M45_FAULT_MESSAGE_MAX + 1, "fault JSON escape capacity");
 _Static_assert(CLOCK_PRESETS_JSON_SIZE >= 2 * (3 + 6 * M45_ASIC_CLOCK_PRESET_MAX),
                "clock preset JSON capacity");
-_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 384),
+_Static_assert(DOMAIN_HASHRATES_JSON_SIZE >= 2 * (3 + STRATUM_HASHRATE_MAX_ASICS *
+               (3 + STRATUM_HASH_DOMAIN_COUNT * 12)), "domain JSON capacity");
+_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 768 + 512),
                "status response needs headroom for fault diagnostics");
 
 static void format_clock_presets_json(char dest[CLOCK_PRESETS_JSON_SIZE])
@@ -235,6 +238,7 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
     bitaxe_gamma602_auto_clock_status_t *auto_clock = &scratch->auto_clock;
     stratum_minimal_get_stats(stats);
     const DeviceConfig *board = &context->state->DEVICE_CONFIG;
+    const m45_power_profile_t *power_profile = m45_board_power_profile(board);
     const bool input_meter = board->power == M45_POWER_DS4432U_INA260;
     const bool valid_power = bitaxe_gamma602_power_snapshot(power);
     const bool have_power = valid_power && !power->input_meter;
@@ -474,6 +478,9 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"asic_temp_c\":%.1f,"
                  "\"fan_percent\":%.1f,"
                  "\"fan_rpm\":%u,"
+                 "\"fan_primary_rpm\":%u,"
+                 "\"fan_secondary_rpm\":%u,"
+                 "\"fan_count\":%u,"
                  "\"fan_auto\":%s,"
                  "\"fan_auto_off_allowed\":%s,"
                  "\"fan_target_temp_c\":%u,"
@@ -493,6 +500,15 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"input_power_limit_w\":%u,"
                  "\"input_current_limit_a\":%.2f,"
                  "\"core_adc_v\":%.3f,"
+                 "\"core_voltage_v\":%.3f,"
+                 "\"voltage_domains\":%u,"
+                 "\"nominal_input_v\":%u,"
+                 "\"power_profile\":{"
+                 "\"vin_stop_low_mv\":%u,\"vin_watch_low_mv\":%u,"
+                 "\"vin_watch_high_mv\":%u,\"vin_stop_high_mv\":%u,"
+                 "\"vin_stop_low_min_mv\":%u,\"vin_stop_low_max_mv\":%u,"
+                 "\"vin_stop_high_min_mv\":%u,\"core_min_mv\":%u,"
+                 "\"iout_warn_da\":%u,\"iout_fault_da\":%u},"
                  "\"core_target_min_mv\":%u,"
                  "\"core_target_max_mv\":%u,"
                  "\"core_safety_max_mv\":%u,"
@@ -606,6 +622,10 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  asic_temp_c,
                  context->state->POWER_MANAGEMENT_MODULE.fan_perc,
                  context->state->POWER_MANAGEMENT_MODULE.fan_rpm,
+                 board->fan == M45_FAN_EMC2302 ? context->state->POWER_MANAGEMENT_MODULE.fan_primary_rpm
+                                               : context->state->POWER_MANAGEMENT_MODULE.fan_rpm,
+                 context->state->POWER_MANAGEMENT_MODULE.fan_secondary_rpm,
+                 board->fan == M45_FAN_EMC2302 ? 2u : 1u,
                  fan_auto ? "true" : "false",
                  config->fan_auto_off_allowed ? "true" : "false", asic_temp_target_c,
                  have_power ? "true" : "false", have_power ? power->read_vout : 0.0f,
@@ -619,7 +639,16 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  have_input ? power->input_power_w : 0.0f,
                  (unsigned)board->input_power_limit_w,
                  input_meter ? (float)board->input_power_limit_w / board->family.nominal_input_volts : 0.0f,
-                 have_input ? power->read_vout : 0.0f, (unsigned)m45_config_min_core_target_mv(),
+                 have_input ? power->read_vout : 0.0f,
+                 have_input ? power->read_vout :
+                     have_power ? power->read_vout / board->family.voltage_domains : 0.0f,
+                 (unsigned)board->family.voltage_domains, (unsigned)board->family.nominal_input_volts,
+                 (unsigned)power_profile->vin_stop_low_mv, (unsigned)power_profile->vin_watch_low_mv,
+                 (unsigned)power_profile->vin_watch_high_mv, (unsigned)power_profile->vin_stop_high_mv,
+                 (unsigned)power_profile->vin_stop_low_min_mv, (unsigned)power_profile->vin_stop_low_max_mv,
+                 (unsigned)power_profile->vin_stop_high_min_mv, (unsigned)power_profile->core_min_mv,
+                 (unsigned)power_profile->iout_warn_da, (unsigned)power_profile->iout_fault_da,
+                 (unsigned)m45_config_min_core_target_mv(),
                  (unsigned)m45_config_max_core_target_mv(), (unsigned)m45_config_max_core_safety_mv(),
                  !input_meter || board->asic_enable ? "true" : "false",
                  context->state->SYSTEM_MODULE.power_fault,

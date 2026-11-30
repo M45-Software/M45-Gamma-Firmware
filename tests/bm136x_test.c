@@ -22,6 +22,7 @@ static uint8_t requests[64][88];
 static size_t lengths[64], writes;
 static uint8_t response[11];
 static uint16_t expected_chip_id;
+static uint8_t expected_chips;
 static bool chip_present;
 static unsigned delay_ms;
 static bm_job *freed_job;
@@ -39,12 +40,12 @@ int count_asic_chips(uint16_t chips, uint16_t chip_id, int length,
                      void (*query)(void *), void (*event)(void *, bool), void *context)
 {
     (void)event;
-    assert(chips == 1 && chip_id == expected_chip_id && length == sizeof(response));
+    assert(chips == expected_chips && chip_id == expected_chip_id && length == sizeof(response));
     query(context);
     const uint8_t expected_query[] = {0x55, 0xAA, 0x52, 0x05, 0, 0, 0x0A};
     assert(lengths[writes - 1] == sizeof(expected_query));
     assert(memcmp(requests[writes - 1], expected_query, sizeof(expected_query)) == 0);
-    return chip_present ? 1 : 0;
+    return chip_present ? chips : 0;
 }
 
 esp_err_t receive_work(uint8_t *data, int length, uint64_t *timestamp_us)
@@ -108,7 +109,7 @@ static bool wrote_register(uint8_t command, uint8_t reg, uint32_t value)
     return false;
 }
 
-static void check_variant(m45_asic_model_t model, uint16_t chip_id, float frequency)
+static void check_variant(m45_asic_model_t model, uint16_t chip_id, float frequency, uint8_t chips)
 {
     const bool ultra = model == M45_ASIC_BM1366;
     bm_job *slots[M45_ASIC_JOB_SLOTS] = {0};
@@ -117,7 +118,7 @@ static void check_variant(m45_asic_model_t model, uint16_t chip_id, float freque
         .DEVICE_CONFIG.family.asic.model = model,
         .DEVICE_CONFIG.family.asic.difficulty = 256,
         .DEVICE_CONFIG.family.asic.core_count = ultra ? 112 : 80,
-        .DEVICE_CONFIG.family.asic_count = 1,
+        .DEVICE_CONFIG.family.asic_count = chips,
         .POWER_MANAGEMENT_MODULE.frequency_value = frequency,
         .ASIC_TASK_MODULE.active_jobs = slots,
         .valid_jobs = valid,
@@ -125,6 +126,7 @@ static void check_variant(m45_asic_model_t model, uint16_t chip_id, float freque
     };
     const m45_asic_driver_t *asic = &m45_bm136x_driver;
     expected_chip_id = chip_id;
+    expected_chips = chips;
     chip_present = false;
     writes = delay_ms = 0;
     assert(asic->init(&state) == 0);
@@ -133,12 +135,13 @@ static void check_variant(m45_asic_model_t model, uint16_t chip_id, float freque
 
     chip_present = true;
     writes = delay_ms = 0;
-    assert(asic->init(&state) == 1);
-    assert(writes < 32 && delay_ms == (ultra ? 0 : 500));
+    assert(asic->init(&state) == chips);
+    assert(writes < 64 && delay_ms == (ultra ? 0u : 500u * chips));
     assert(wrote_register(0x51, 0x3C, ultra ? 0x80008020 : 0x80008018));
     assert(wrote_register(0x41, 0x2C, 0x007C0003) == ultra);
     assert(wrote_register(0x51, 0x08, 0x50C00231));
-    assert(wrote_register(0x51, 0x10, (uint32_t)(4294967296.0 / 128 * 25 / frequency / 2)));
+    assert(wrote_register(0x51, 0x10,
+                          (uint32_t)(4294967296.0 / 128 / _next_power_of_two(chips) * 25 / frequency / 2)));
     assert(asic->set_max_baud() == 1000000);
     assert(wrote_register(0x51, 0x28, 0x11300200));
     for (size_t i = 0; i < writes; ++i) {
@@ -146,12 +149,15 @@ static void check_variant(m45_asic_model_t model, uint16_t chip_id, float freque
     }
 
     writes = 0;
-    asic->poll_registers(1);
-    assert(writes == 6 && requests[0][2] == 0x42 && requests[5][5] == 0x8C);
-    memcpy(response, (uint8_t[]){0xAA, 0x55, 0, 0, 0x12, 0x34, 0, 0x89, 0, 0, 0}, 11);
+    asic->poll_registers(chips);
+    const uint8_t last_address = (chips - 1) * (256 / chips);
+    assert(writes == 6u * chips && requests[0][2] == 0x42 && requests[5][5] == 0x8C);
+    assert(requests[writes - 1][4] == last_address && requests[writes - 1][5] == 0x8C);
+    memcpy(response, (uint8_t[]){0xAA, 0x55, 0, 0, 0x12, 0x34, last_address, 0x89, 0, 0, 0}, 11);
     const task_result *register_reply = asic->receive_result(&state);
     assert(register_reply && register_reply->register_type == REGISTER_DOMAIN_1_COUNT);
     assert(register_reply->value == 0x1234 && register_reply->timestamp_us == 100);
+    assert(register_reply->asic_nr == chips - 1);
 
     bm_job work = {.starting_nonce = 0x01020304, .version = 0x11223344};
     work.merkle_root[0] = 0xAB;
@@ -186,7 +192,9 @@ static void check_variant(m45_asic_model_t model, uint16_t chip_id, float freque
 
 int main(void)
 {
-    check_variant(M45_ASIC_BM1366, 0x1366, 485.0f);
-    check_variant(M45_ASIC_BM1368, 0x1368, 490.0f);
+    check_variant(M45_ASIC_BM1366, 0x1366, 485.0f, 1);
+    check_variant(M45_ASIC_BM1368, 0x1368, 490.0f, 1);
+    check_variant(M45_ASIC_BM1366, 0x1366, 485.0f, 6);
+    check_variant(M45_ASIC_BM1368, 0x1368, 490.0f, 6);
     puts("BM1366/BM1368 detection, PLL, register polling, jobs, and nonce decoding passed.");
 }

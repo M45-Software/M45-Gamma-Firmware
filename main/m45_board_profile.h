@@ -53,6 +53,21 @@ typedef struct {
 } FamilyConfig;
 
 typedef struct {
+    uint16_t vin_stop_low_mv;
+    uint16_t vin_watch_low_mv;
+    uint16_t vin_watch_high_mv;
+    uint16_t vin_stop_high_mv;
+    uint16_t vin_stop_low_min_mv;
+    uint16_t vin_stop_low_max_mv;
+    uint16_t vin_stop_high_min_mv;
+    uint16_t iout_warn_da;
+    uint16_t iout_fault_da;
+    uint16_t core_min_mv;
+    uint8_t tps_phases;
+    uint8_t tps_compensation[5];
+} m45_power_profile_t;
+
+typedef struct {
     const char *board_version;
     FamilyConfig family;
     m45_board_pinout_t pinout;
@@ -71,10 +86,12 @@ typedef struct {
     int8_t temp_offset;
     uint16_t power_consumption_target;
     uint8_t input_power_limit_w;
+    const m45_power_profile_t *power_profile;
 } DeviceConfig;
 
 const DeviceConfig *m45_board_profile_find(const char *board_version);
 const DeviceConfig *m45_board_profile_default(void);
+const m45_power_profile_t *m45_board_power_profile(const DeviceConfig *board);
 
 /* NULL means no identity was recorded. Unbound legacy M45 installations
  * use the 602 profile. Blank installations use the selected build profile. */

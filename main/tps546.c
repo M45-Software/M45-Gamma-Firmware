@@ -56,6 +56,7 @@
 #define PMBUS_READ_IOUT              0x8C
 #define PMBUS_READ_TEMPERATURE_1     0x8D
 #define PMBUS_IC_DEVICE_ID           0xAD
+#define PMBUS_COMPENSATION_CONFIG    0xB1
 #define PMBUS_SYNC_CONFIG            0xE4
 #define PMBUS_STACK_CONFIG           0xEC
 #define PMBUS_PIN_DETECT_OVERRIDE    0xEE
@@ -87,6 +88,7 @@
 #define TPS546_READY_DELAY_MS             15
 #define TPS546_READ_RETRY_WINDOW_US       5000000
 #define TPS546_READ_RETRY_DELAY_MS        100
+#define TPS546_VOUT_MODE_RELATIVE        0x80
 
 static const char *TAG = "tps546";
 static const uint8_t DEVICE_ID_TPS546D24A[] = {0x54, 0x49, 0x54, 0x6D, 0x24, 0x41};
@@ -95,6 +97,7 @@ static const uint8_t DEVICE_ID_TPS546D24S[] = {0x54, 0x49, 0x54, 0x6D, 0x24, 0x6
 static i2c_master_dev_handle_t s_tps546_i2c_handle;
 static TPS546_CONFIG s_config;
 static int s_vout_exponent;
+static uint8_t s_vout_mode;
 static bool s_vout_mode_valid;
 static const char *s_tps546_model = "";
 static void (*s_read_event_callback)(void *, const char *);
@@ -278,6 +281,7 @@ static esp_err_t read_vout_mode(void)
     ESP_RETURN_ON_ERROR(tps_read_byte_with_retry(PMBUS_VOUT_MODE, &mode), TAG, "read VOUT_MODE failed");
 
     s_vout_exponent = (int)sign_extend(mode & 0x1F, 5);
+    s_vout_mode = mode;
     s_vout_mode_valid = true;
     ESP_LOGI(TAG, "VOUT_MODE 0x%02x, exponent %d", mode, s_vout_exponent);
     return ESP_OK;
@@ -355,6 +359,14 @@ static esp_err_t write_boot_config(void)
     ESP_RETURN_ON_ERROR(tps_write_linear11(PMBUS_FREQUENCY_SWITCH, TPS546_FREQUENCY_KHZ,
                                            "FREQUENCY_SWITCH"),
                         TAG, "write FREQUENCY_SWITCH failed");
+    if (s_config.compensation[0] != 0) {
+        uint8_t block[2 + sizeof(s_config.compensation)] = {
+            PMBUS_COMPENSATION_CONFIG, sizeof(s_config.compensation),
+        };
+        memcpy(block + 2, s_config.compensation, sizeof(s_config.compensation));
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_register_write_bytes(s_tps546_i2c_handle, block, sizeof(block)),
+                            TAG, "write COMPENSATION_CONFIG failed");
+    }
 
     if (s_config.TPS546_INIT_VIN_UV_WARN_LIMIT > 0.0f) {
         ESP_RETURN_ON_ERROR(tps_write_linear11(PMBUS_VIN_UV_WARN_LIMIT,
@@ -464,6 +476,12 @@ static esp_err_t write_limit_config(void)
     ESP_RETURN_ON_ERROR(tps_write_linear11(PMBUS_VIN_OFF, s_config.TPS546_INIT_VIN_OFF,
                                            "VIN_OFF"),
                         TAG, "write VIN_OFF failed");
+    if (s_config.TPS546_INIT_VIN_UV_WARN_LIMIT > 0.0f) {
+        ESP_RETURN_ON_ERROR(tps_write_linear11(PMBUS_VIN_UV_WARN_LIMIT,
+                                               s_config.TPS546_INIT_VIN_UV_WARN_LIMIT,
+                                               "VIN_UV_WARN_LIMIT"),
+                            TAG, "write VIN_UV_WARN_LIMIT failed");
+    }
     ESP_RETURN_ON_ERROR(tps_write_linear11(PMBUS_VIN_OV_FAULT_LIMIT,
                                            s_config.TPS546_INIT_VIN_OV_FAULT_LIMIT,
                                            "VIN_OV_FAULT_LIMIT"),
@@ -513,6 +531,13 @@ esp_err_t TPS546_init(TPS546_CONFIG config)
     ESP_RETURN_ON_ERROR(read_vout_mode(), TAG, "VOUT mode read failed");
     ESP_RETURN_ON_ERROR(tps_write_byte(PMBUS_OPERATION, OPERATION_OFF), TAG,
                         "turn output off failed");
+    if (s_config.require_relative_limits && (s_vout_mode & TPS546_VOUT_MODE_RELATIVE) == 0) {
+        ESP_RETURN_ON_ERROR(tps_write_byte(PMBUS_VOUT_MODE, s_vout_mode | TPS546_VOUT_MODE_RELATIVE),
+                            TAG, "set relative VOUT limits failed");
+        ESP_RETURN_ON_ERROR(read_vout_mode(), TAG, "verify VOUT mode failed");
+        ESP_RETURN_ON_FALSE((s_vout_mode & TPS546_VOUT_MODE_RELATIVE) != 0,
+                            ESP_ERR_INVALID_RESPONSE, TAG, "relative VOUT limits did not latch");
+    }
     ESP_RETURN_ON_ERROR(write_boot_config(), TAG, "TPS546 boot config failed");
     ESP_RETURN_ON_ERROR(TPS546_clear_faults(), TAG, "clear faults failed");
 

@@ -43,7 +43,13 @@ int main(void)
                              strcmp(build->board_version, "400") == 0 ||
                              strcmp(build->board_version, "401") == 0;
     assert(build->power == (uses_ina260 ? M45_POWER_DS4432U_INA260 : M45_POWER_TPS546));
-    assert(build->fan == M45_FAN_EMC2101);
+    if (build->family.nominal_input_volts == 12) {
+        assert(build->fan == (build->tmp1075 ? M45_FAN_EMC2302 : M45_FAN_EMC2103));
+        assert(build->power_profile != NULL);
+    } else {
+        assert(build->fan == M45_FAN_EMC2101);
+        assert(m45_board_power_profile(build)->vin_stop_high_mv == 5500);
+    }
     const AsicConfig *max = &m45_board_profile_find("2.2")->family.asic;
     assert(max->model == M45_ASIC_BM1397 && max->hash_domains == 1);
     assert(max->stock_frequency_mhz == 425 && max->stock_voltage_mv == 1400);
@@ -73,6 +79,15 @@ int main(void)
     const DeviceConfig *supra_hex = m45_board_profile_find("702");
     assert(supra_hex->family.asic_count == 6 && supra_hex->family.voltage_domains == 3);
     assert(supra_hex->family.nominal_input_volts == 12 && supra_hex->tmp1075);
+    const m45_power_profile_t *hex_power = m45_board_power_profile(supra_hex);
+    assert(hex_power->vin_stop_low_mv == 11000 && hex_power->vin_watch_low_mv == 11500);
+    assert(hex_power->vin_stop_high_mv == 14800 && hex_power->tps_phases == 1);
+    assert(hex_power->core_min_mv == 835 && hex_power->iout_fault_da == 300);
+    const m45_power_profile_t *turbo_power = m45_board_power_profile(m45_board_profile_find("801"));
+    assert(turbo_power->vin_stop_low_mv == 10500 && turbo_power->iout_fault_da == 550);
+    assert(turbo_power->tps_phases == 2 && turbo_power->tps_compensation[3] == 0x21);
+    const m45_power_profile_t *gamma_hex_power = m45_board_power_profile(m45_board_profile_find("1300"));
+    assert(gamma_hex_power->tps_phases == 4 && gamma_hex_power->iout_fault_da == 1600);
     const DeviceConfig *naja = m45_board_profile_find("1201");
     assert(naja->pinout == M45_PINOUT_COLOR && naja->asic_enable_active_high);
     assert(naja->family.asic.model == M45_ASIC_BM1373 && naja->family.voltage_domains == 2);

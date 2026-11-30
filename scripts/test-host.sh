@@ -17,6 +17,7 @@ for test_script in \
 done
 for test_script in \
     tests/run-board-profiles.sh \
+    tests/run-aux-thermal.sh \
     tests/run-fault-diagnostics.sh \
     tests/run-tps-readback.sh \
     tests/run-chip-detection.sh; do

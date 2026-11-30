@@ -29,6 +29,13 @@ Hardware/protocol details used from this upstream project:
   and the core ADC channel. The adaptation is in `main/m45_legacy_power.c`.
   INA260 register units and identity values are from the
   [Texas Instruments INA260 datasheet](https://www.ti.com/lit/ds/symlink/ina260.pdf).
+- 12 V TPS546 phase, current, and compensation values, along with EMC2103,
+  EMC2302, and TMP1075 board wiring. The adaptations are in
+  `main/m45_board_profile.c` and `main/m45_aux_thermal.c`.
+  [TPS546D24A datasheet](https://www.ti.com/lit/ds/symlink/tps546d24a.pdf)
+  [EMC2103 datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/20005250.pdf)
+  [EMC2302 datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/EMC2301-2-3-5-Data-Sheet-DS20006532A.pdf)
+  [TMP1075 datasheet](https://www.ti.com/lit/ds/symlink/tmp1075.pdf).
 
 Local firmware behavior, Stratum protocol handling, Bitcoin job construction,
 hashing utilities, app state, TPS546 PMBus control, OLED, Wi-Fi, HTTP, and

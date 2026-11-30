@@ -31,6 +31,7 @@ helpers += status[:status.index('{')] + '''{
 }\n'''
 for name in ['m45_config_stock_frequency_mhz', 'm45_config_min_core_target_mv',
              'm45_config_max_core_target_mv', 'm45_config_max_core_safety_mv', 'm45_config_stock_voltage_mv',
+             'set_default_safety_limits',
              'm45_config_effective_asic_frequency_mhz', 'm45_config_effective_asic_voltage_mv',
              'm45_config_asic_voltage_temp_compensation_mv', 'm45_config_effective_asic_voltage_mv_for_temp',
              'm45_config_effective_auto_clock_target_temp_c', 'm45_config_effective_auto_clock_max_watts']:
@@ -43,7 +44,7 @@ for name in ['auto_clock_preset_frequency', 'auto_clock_preset_count', 'auto_clo
 with tempfile.TemporaryDirectory(prefix='m45-auto-clock-') as directory:
     out = pathlib.Path(directory)
     (out / 'test.c').write_text(code.replace('/* CONTROLLER_UNDER_TEST */', helpers))
-    for board in ('602', '650', '201', '2.2'):
+    for board in ('602', '650', '201', '2.2', '702', '801'):
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                         '-fsanitize=address,undefined', '-g', '-I' + str(ROOT / 'tests/diagnostic_stubs'),
                         '-I' + str(ROOT / 'main'), f'-DM45_FIRMWARE_BOARD_VERSION="{board}"',

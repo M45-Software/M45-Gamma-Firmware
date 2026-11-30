@@ -17,6 +17,8 @@
 typedef struct {
     float fan_perc;
     uint16_t fan_rpm;
+    uint16_t fan_primary_rpm;
+    uint16_t fan_secondary_rpm;
     float chip_temp_avg;
     float vr_temp;
     float voltage;

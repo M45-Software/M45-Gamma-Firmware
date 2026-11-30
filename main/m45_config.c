@@ -88,6 +88,9 @@ uint16_t m45_config_min_core_target_mv(void)
     if (board->family.asic.model == M45_ASIC_BM1397) {
         return 1100;
     }
+    if (board->power_profile != NULL) {
+        return board->power_profile->core_min_mv;
+    }
     return board->power == M45_POWER_DS4432U_INA260 ? M45_LEGACY_CORE_MIN_MV : M45_ASIC_VOLTAGE_MIN_MV;
 }
 
@@ -223,13 +226,12 @@ static void set_default_hostname(char *hostname, size_t hostname_size)
 
 static void set_default_safety_limits(m45_config_t *config)
 {
-    config->safety_input_voltage_min_mv = M45_SAFETY_INPUT_VOLTAGE_MIN_DEFAULT_MV;
-    config->safety_input_voltage_expected_min_mv =
-        M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MIN_DEFAULT_MV;
-    config->safety_input_voltage_expected_max_mv =
-        M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MAX_DEFAULT_MV;
-    config->safety_input_voltage_max_mv = M45_SAFETY_INPUT_VOLTAGE_MAX_DEFAULT_MV;
-    config->safety_asic_voltage_min_mv = M45_SAFETY_ASIC_VOLTAGE_MIN_DEFAULT_MV;
+    const m45_power_profile_t *power = m45_board_power_profile(m45_board_profile_default());
+    config->safety_input_voltage_min_mv = power->vin_stop_low_mv;
+    config->safety_input_voltage_expected_min_mv = power->vin_watch_low_mv;
+    config->safety_input_voltage_expected_max_mv = power->vin_watch_high_mv;
+    config->safety_input_voltage_max_mv = power->vin_stop_high_mv;
+    config->safety_asic_voltage_min_mv = power->core_min_mv;
     config->safety_asic_voltage_max_mv = m45_config_max_core_safety_mv();
     config->safety_asic_temp_expected_max_c =
         M45_SAFETY_ASIC_TEMP_EXPECTED_MAX_DEFAULT_C;
@@ -237,8 +239,8 @@ static void set_default_safety_limits(m45_config_t *config)
     config->safety_tps546_temp_expected_max_c =
         M45_SAFETY_TPS546_TEMP_EXPECTED_MAX_DEFAULT_C;
     config->safety_tps546_temp_max_c = M45_SAFETY_TPS546_TEMP_MAX_DEFAULT_C;
-    config->safety_iout_warn_deciamps = M45_SAFETY_IOUT_WARN_DEFAULT_DA;
-    config->safety_iout_fault_deciamps = M45_SAFETY_IOUT_FAULT_DEFAULT_DA;
+    config->safety_iout_warn_deciamps = power->iout_warn_da;
+    config->safety_iout_fault_deciamps = power->iout_fault_da;
 }
 
 static uint16_t default_if_outside(uint16_t value, uint16_t default_value,
@@ -692,33 +694,30 @@ static void sanitize_config(m45_config_t *config)
         config->auto_clock_max_watts = M45_AUTO_CLOCK_MAX_WATTS_DEFAULT;
     }
     m45_config_apply_auto_clock_policy(config);
+    const m45_power_profile_t *power = m45_board_power_profile(m45_board_profile_default());
     if (!config->safety_limits_unrestricted) {
         config->safety_input_voltage_min_mv =
             default_if_outside(config->safety_input_voltage_min_mv,
-                               M45_SAFETY_INPUT_VOLTAGE_MIN_DEFAULT_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MIN_MIN_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MIN_MAX_MV);
+                               power->vin_stop_low_mv, power->vin_stop_low_min_mv,
+                               power->vin_stop_low_max_mv);
         config->safety_input_voltage_max_mv =
             default_if_outside(config->safety_input_voltage_max_mv,
-                               M45_SAFETY_INPUT_VOLTAGE_MAX_DEFAULT_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MAX_MIN_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MAX_MAX_MV);
+                               power->vin_stop_high_mv, power->vin_stop_high_min_mv,
+                               power->vin_stop_high_mv);
     }
     if (config->safety_input_voltage_min_mv >= config->safety_input_voltage_max_mv) {
-        config->safety_input_voltage_min_mv = M45_SAFETY_INPUT_VOLTAGE_MIN_DEFAULT_MV;
-        config->safety_input_voltage_max_mv = M45_SAFETY_INPUT_VOLTAGE_MAX_DEFAULT_MV;
+        config->safety_input_voltage_min_mv = power->vin_stop_low_mv;
+        config->safety_input_voltage_max_mv = power->vin_stop_high_mv;
     }
     if (!config->safety_limits_unrestricted) {
         config->safety_input_voltage_expected_min_mv =
             default_if_outside(config->safety_input_voltage_expected_min_mv,
-                               M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MIN_DEFAULT_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MIN_MIN_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MAX_MAX_MV);
+                               power->vin_watch_low_mv, power->vin_stop_low_min_mv,
+                               power->vin_stop_high_mv);
         config->safety_input_voltage_expected_max_mv =
             default_if_outside(config->safety_input_voltage_expected_max_mv,
-                               M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MAX_DEFAULT_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MIN_MIN_MV,
-                               M45_SAFETY_INPUT_VOLTAGE_MAX_MAX_MV);
+                               power->vin_watch_high_mv, power->vin_stop_low_min_mv,
+                               power->vin_stop_high_mv);
     }
     if (config->safety_input_voltage_expected_min_mv >=
             config->safety_input_voltage_expected_max_mv ||
@@ -727,11 +726,11 @@ static void sanitize_config(m45_config_t *config)
         config->safety_input_voltage_expected_max_mv >
             config->safety_input_voltage_max_mv) {
         config->safety_input_voltage_expected_min_mv =
-            clamp_u16(M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MIN_DEFAULT_MV,
+            clamp_u16(power->vin_watch_low_mv,
                       config->safety_input_voltage_min_mv,
                       config->safety_input_voltage_max_mv);
         config->safety_input_voltage_expected_max_mv =
-            clamp_u16(M45_SAFETY_INPUT_VOLTAGE_EXPECTED_MAX_DEFAULT_MV,
+            clamp_u16(power->vin_watch_high_mv,
                       config->safety_input_voltage_min_mv,
                       config->safety_input_voltage_max_mv);
         if (config->safety_input_voltage_expected_min_mv >=
@@ -745,8 +744,7 @@ static void sanitize_config(m45_config_t *config)
     if (!config->safety_limits_unrestricted) {
         config->safety_asic_voltage_min_mv =
             default_if_outside(config->safety_asic_voltage_min_mv,
-                               M45_SAFETY_ASIC_VOLTAGE_MIN_DEFAULT_MV,
-                               M45_SAFETY_ASIC_VOLTAGE_MIN_MIN_MV,
+                               power->core_min_mv, power->core_min_mv,
                                M45_SAFETY_ASIC_VOLTAGE_MIN_MAX_MV);
         config->safety_asic_voltage_max_mv =
             default_if_outside(config->safety_asic_voltage_max_mv,
@@ -755,7 +753,7 @@ static void sanitize_config(m45_config_t *config)
                                m45_config_max_core_safety_mv());
     }
     if (config->safety_asic_voltage_min_mv >= config->safety_asic_voltage_max_mv) {
-        config->safety_asic_voltage_min_mv = M45_SAFETY_ASIC_VOLTAGE_MIN_DEFAULT_MV;
+        config->safety_asic_voltage_min_mv = power->core_min_mv;
         config->safety_asic_voltage_max_mv = m45_config_max_core_safety_mv();
     }
     if (!config->safety_limits_unrestricted) {
@@ -793,14 +791,14 @@ static void sanitize_config(m45_config_t *config)
     if (!config->safety_limits_unrestricted) {
         config->safety_iout_fault_deciamps =
             default_if_outside(config->safety_iout_fault_deciamps,
-                               M45_SAFETY_IOUT_FAULT_DEFAULT_DA,
+                               power->iout_fault_da,
                                M45_SAFETY_IOUT_FAULT_MIN_DA,
-                               M45_SAFETY_IOUT_FAULT_MAX_DA);
+                               power->iout_fault_da);
         config->safety_iout_warn_deciamps =
             default_if_outside(config->safety_iout_warn_deciamps,
-                               M45_SAFETY_IOUT_WARN_DEFAULT_DA,
+                               power->iout_warn_da,
                                M45_SAFETY_IOUT_WARN_MIN_DA,
-                               M45_SAFETY_IOUT_FAULT_MAX_DA);
+                               power->iout_fault_da);
     }
     if (config->safety_iout_warn_deciamps > config->safety_iout_fault_deciamps) {
         config->safety_iout_warn_deciamps = config->safety_iout_fault_deciamps;

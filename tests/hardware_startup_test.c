@@ -30,7 +30,7 @@ typedef unsigned TickType_t;
 
 typedef struct GlobalState GlobalState;
 enum { M45_POWER_TPS546, M45_POWER_DS4432U_INA260 };
-typedef struct { unsigned power; } DeviceConfig;
+typedef struct { unsigned power; struct { unsigned voltage_domains; } family; } DeviceConfig;
 typedef struct {
     uint8_t (*init)(GlobalState *);
     int (*set_max_baud)(void);
@@ -116,7 +116,10 @@ static esp_err_t bitaxe_fan_start_for_asic(GlobalState *s) { (void)s; return fai
 static esp_err_t bitaxe_fan_stop_for_asic(GlobalState *s) { (void)s; return ESP_OK; }
 static void clear_power_snapshot(void) {}
 static void reset_power_average_window(void) {}
-static int gamma_tps546_config(void) { return 0; }
+static int board_tps546_config(const DeviceConfig *board, const m45_config_t *settings) {
+    assert(board->family.voltage_domains > 0 && settings == &config);
+    return 0;
+}
 static esp_err_t TPS546_init(int cfg) { (void)cfg; ++tps_inits; tick += 10; return fail(TPS_INIT) ? ESP_FAIL : ESP_OK; }
 static const m45_config_t *m45_config_get(void) { return &config; }
 static bool read_asic_temp_for_voltage(GlobalState *s, float *temp) { (void)s; *temp = measured_temp; return measured_temp > 0 && measured_temp != 127; }
@@ -213,6 +216,7 @@ static void give_asic_transition_lock(void) { assert(locks == 1); --locks; }
 static GlobalState state;
 static void reset(enum failure kind, int count) {
     state = (GlobalState){.asic_driver = &test_driver,
+                          .DEVICE_CONFIG.family.voltage_domains = 1,
                           .ASIC_TASK_MODULE.active_jobs = &state, .valid_jobs = &state};
     tick = off_tick = 0; g_regulator_enabled = g_tps546_ready = off_recorded = false;
     g_legacy_power_ready = false; legacy_step = legacy_disables = 0;

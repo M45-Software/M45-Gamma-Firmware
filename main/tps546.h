@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #include "esp_err.h"
 
@@ -12,6 +13,7 @@
 #define OPERATION_ON  0x80
 
 #define TPS546_INIT_PHASE_SINGLE 0x00
+#define TPS546_INIT_PHASE_ALL 0xFF
 #define TPS546_INIT_OT_WARN_LIMIT 105
 
 typedef struct {
@@ -61,6 +63,8 @@ typedef struct {
     float TPS546_INIT_IOUT_OC_FAULT_LIMIT;
     uint16_t TPS546_INIT_STACK_CONFIG;
     uint8_t TPS546_INIT_SYNC_CONFIG;
+    uint8_t compensation[5];
+    bool require_relative_limits;
 } TPS546_CONFIG;
 
 #define TPS546_STATUS_VOUT    0x8000

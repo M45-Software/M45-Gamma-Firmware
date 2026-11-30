@@ -2409,6 +2409,7 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
     bool ok = json_get_optional_bool(json, "safety_limits_unrestricted",
                                      &config->safety_limits_unrestricted);
     const bool unrestricted_limits = config->safety_limits_unrestricted;
+    const m45_power_profile_t *power_profile = m45_board_power_profile(m45_board_profile_default());
     ok = ok &&
         json_get_string(json, "wifi_ssid", config->wifi_ssid, sizeof(config->wifi_ssid), true) &&
         json_get_string(json, "wifi_password", config->wifi_password,
@@ -2466,27 +2467,27 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
                               M45_DISPLAY_SLEEP_MAX_MINUTES) &&
         json_get_optional_u16(json, "limit_input_voltage_min_mv",
                               &config->safety_input_voltage_min_mv,
-                              unrestricted_limits ? 0 : M45_SAFETY_INPUT_VOLTAGE_MIN_MIN_MV,
+                              unrestricted_limits ? 0 : power_profile->vin_stop_low_min_mv,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_INPUT_VOLTAGE_MIN_MAX_MV) &&
+                                                  : power_profile->vin_stop_low_max_mv) &&
         json_get_optional_u16(json, "limit_input_voltage_expected_min_mv",
                               &config->safety_input_voltage_expected_min_mv,
-                              unrestricted_limits ? 0 : M45_SAFETY_INPUT_VOLTAGE_MIN_MIN_MV,
+                              unrestricted_limits ? 0 : power_profile->vin_stop_low_min_mv,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_INPUT_VOLTAGE_MAX_MAX_MV) &&
+                                                  : power_profile->vin_stop_high_mv) &&
         json_get_optional_u16(json, "limit_input_voltage_expected_max_mv",
                               &config->safety_input_voltage_expected_max_mv,
-                              unrestricted_limits ? 0 : M45_SAFETY_INPUT_VOLTAGE_MIN_MIN_MV,
+                              unrestricted_limits ? 0 : power_profile->vin_stop_low_min_mv,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_INPUT_VOLTAGE_MAX_MAX_MV) &&
+                                                  : power_profile->vin_stop_high_mv) &&
         json_get_optional_u16(json, "limit_input_voltage_max_mv",
                               &config->safety_input_voltage_max_mv,
-                              unrestricted_limits ? 0 : M45_SAFETY_INPUT_VOLTAGE_MAX_MIN_MV,
+                              unrestricted_limits ? 0 : power_profile->vin_stop_high_min_mv,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_INPUT_VOLTAGE_MAX_MAX_MV) &&
+                                                  : power_profile->vin_stop_high_mv) &&
         json_get_optional_u16(json, "limit_asic_voltage_min_mv",
                               &config->safety_asic_voltage_min_mv,
-                              unrestricted_limits ? 0 : M45_SAFETY_ASIC_VOLTAGE_MIN_MIN_MV,
+                              unrestricted_limits ? 0 : power_profile->core_min_mv,
                               unrestricted_limits ? UINT16_MAX
                                                   : M45_SAFETY_ASIC_VOLTAGE_MIN_MAX_MV) &&
         json_get_optional_u16(json, "limit_asic_voltage_max_mv",
@@ -2518,12 +2519,12 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
                               &config->safety_iout_warn_deciamps,
                               unrestricted_limits ? 0 : M45_SAFETY_IOUT_WARN_MIN_DA,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_IOUT_FAULT_MAX_DA) &&
+                                                  : power_profile->iout_fault_da) &&
         json_get_optional_u16(json, "limit_iout_fault_deciamps",
                               &config->safety_iout_fault_deciamps,
                               unrestricted_limits ? 0 : M45_SAFETY_IOUT_FAULT_MIN_DA,
                               unrestricted_limits ? UINT16_MAX
-                                                  : M45_SAFETY_IOUT_FAULT_MAX_DA);
+                                                  : power_profile->iout_fault_da);
     cJSON_Delete(json);
     m45_config_apply_auto_clock_policy(config);
 
@@ -3469,7 +3470,9 @@ static void espminer_collect_snapshot(espminer_api_snapshot_t *snapshot)
         snapshot->input_voltage_mv = (double)snapshot->power.read_vin * 1000.0;
         snapshot->output_current_ma = (snapshot->power.input_meter
             ? snapshot->power.input_current_a : snapshot->power.read_iout) * 1000.0;
-        snapshot->core_voltage_mv = (double)snapshot->power.read_vout * 1000.0;
+        const unsigned domains = snapshot->power.input_meter ? 1
+            : m45_board_profile_default()->family.voltage_domains;
+        snapshot->core_voltage_mv = (double)snapshot->power.read_vout * 1000.0 / domains;
         snapshot->asic_power_watts = snapshot->power.input_meter
             ? snapshot->power.input_power_w
             : (double)snapshot->power.read_vout * (double)snapshot->power.read_iout;
@@ -3550,6 +3553,15 @@ static void espminer_add_hashrate_monitor(cJSON *root,
     cJSON_AddItemToObject(root, "hashrateMonitor", monitor);
 }
 
+static uint16_t espminer_fan_rpm(void)
+{
+    if (g_state == NULL) {
+        return 0;
+    }
+    return g_state->DEVICE_CONFIG.fan == M45_FAN_EMC2302
+        ? g_state->POWER_MANAGEMENT_MODULE.fan_primary_rpm : g_state->POWER_MANAGEMENT_MODULE.fan_rpm;
+}
+
 static esp_err_t espminer_system_info_handler(httpd_req_t *req)
 {
     espminer_api_snapshot_t snapshot;
@@ -3592,9 +3604,9 @@ static esp_err_t espminer_system_info_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "expectedHashrate", snapshot.expected_hashrate_ghs);
     cJSON_AddNumberToObject(root, "fanspeed",
                             g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.fan_perc : 0);
-    cJSON_AddNumberToObject(root, "fanrpm",
-                            g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.fan_rpm : 0);
-    cJSON_AddNumberToObject(root, "fan2rpm", 0);
+    cJSON_AddNumberToObject(root, "fanrpm", espminer_fan_rpm());
+    cJSON_AddNumberToObject(root, "fan2rpm",
+                            g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.fan_secondary_rpm : 0);
     cJSON_AddNumberToObject(root, "hashRate", snapshot.stats.measured_hashrate_ghs);
     cJSON_AddNumberToObject(root, "hashRate_1m", snapshot.stats.measured_hashrate_ghs);
     cJSON_AddNumberToObject(root, "hashRate_10m", snapshot.stats.measured_hashrate_ghs);
@@ -3864,10 +3876,10 @@ static double espminer_stat_value(const espminer_api_snapshot_t *snapshot,
         return g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.fan_perc : 0.0;
     }
     if (strcmp(label, "fanRpm") == 0) {
-        return g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.fan_rpm : 0.0;
+        return espminer_fan_rpm();
     }
     if (strcmp(label, "fan2Rpm") == 0) {
-        return 0.0;
+        return g_state != NULL ? g_state->POWER_MANAGEMENT_MODULE.fan_secondary_rpm : 0;
     }
     if (strcmp(label, "wifiRssi") == 0) {
         return snapshot->wifi_rssi;

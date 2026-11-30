@@ -47,6 +47,35 @@ static const FamilyConfig FAMILY_GAMMA_TURBO = {"GammaTurbo", ASIC_GAMMA, 2, 1, 
 static const FamilyConfig FAMILY_NAJA_DUO = {"NajaDuo", ASIC_NAJA_DUO, 2, 2, 12};
 static const FamilyConfig FAMILY_GAMMA_HEX = {"GammaHex", ASIC_GAMMA_HEX, 6, 2, 12};
 
+/* Twelve-volt thresholds, phase counts and compensation from ESP-Miner
+ * v2.15.4, main/power/TPS546.c. Core minimums are expressed per domain. */
+static const m45_power_profile_t POWER_5V = {
+    .vin_stop_low_mv = 4800, .vin_watch_low_mv = 4950, .vin_watch_high_mv = 5400,
+    .vin_stop_high_mv = 5500, .vin_stop_low_min_mv = 4500, .vin_stop_low_max_mv = 5200,
+    .vin_stop_high_min_mv = 5000, .iout_warn_da = 290, .iout_fault_da = 330,
+    .core_min_mv = 700, .tps_phases = 1,
+};
+#define POWER_12V(low, watch, high, warn_da, fault_da, core_min, phases) \
+    .vin_stop_low_mv = low, .vin_watch_low_mv = watch, .vin_watch_high_mv = 13200, \
+    .vin_stop_high_mv = high, .vin_stop_low_min_mv = low, .vin_stop_low_max_mv = 12000, \
+    .vin_stop_high_min_mv = 12000, .iout_warn_da = warn_da, .iout_fault_da = fault_da, \
+    .core_min_mv = core_min, .tps_phases = phases
+static const m45_power_profile_t POWER_HEX = {
+    POWER_12V(11000, 11500, 14800, 250, 300, 835, 1),
+};
+static const m45_power_profile_t POWER_GAMMA_TURBO = {
+    POWER_12V(10500, 11000, 14800, 500, 550, 1000, 2),
+    .tps_compensation = {0x12, 0x34, 0x42, 0x21, 0x04},
+};
+static const m45_power_profile_t POWER_NAJA_DUO = {
+    POWER_12V(10500, 11000, 14000, 500, 550, 900, 2),
+    .tps_compensation = {0x12, 0x34, 0x42, 0x25, 0x04},
+};
+static const m45_power_profile_t POWER_GAMMA_HEX = {
+    POWER_12V(10500, 11000, 14000, 1500, 1600, 1000, 4),
+    .tps_compensation = {0x02, 0x64, 0x82, 0x11, 0x06},
+};
+
 #define ORIGINAL_BOARD(version, board_family, fan_controller, power_topology, watts) \
     .board_version = version, .family = board_family, .pinout = M45_PINOUT_ORIGINAL, \
     .fan = fan_controller, .power = power_topology, .power_consumption_target = watts
@@ -63,7 +92,7 @@ static const FamilyConfig FAMILY_GAMMA_HEX = {"GammaHex", ASIC_GAMMA_HEX, 6, 2, 
      .temp_offset = 5, .input_power_limit_w = 40}
 #define HEX_BOARD(version, board_family, watts) \
     {ORIGINAL_BOARD(version, board_family, M45_FAN_EMC2302, M45_POWER_TPS546, watts), \
-     .tmp1075 = true, .temp_offset = 10}
+     .tmp1075 = true, .temp_offset = 10, .power_profile = &POWER_HEX}
 #define GAMMA_BOARD(version, board_family, watts) \
     {ORIGINAL_BOARD(version, board_family, M45_FAN_EMC2101, M45_POWER_TPS546, watts), \
      .emc_ideality_factor = 0x24}
@@ -92,16 +121,22 @@ static const DeviceConfig boards[] = {
     HEX_BOARD("701", FAMILY_SUPRA_HEX, 90),
     HEX_BOARD("702", FAMILY_SUPRA_HEX, 90),
     {ORIGINAL_BOARD("801", FAMILY_GAMMA_TURBO, M45_FAN_EMC2103, M45_POWER_TPS546, 36),
-     .temp_flip = true},
+     .temp_flip = true, .power_profile = &POWER_GAMMA_TURBO},
     {.board_version = "1201", .family = FAMILY_NAJA_DUO, .pinout = M45_PINOUT_COLOR,
      .fan = M45_FAN_EMC2103, .power = M45_POWER_TPS546, .asic_enable = true,
      .asic_enable_active_high = true, .emc_ideality_factor = 0x17,
-     .emc_beta_compensation = 0x10, .power_consumption_target = 50},
+     .emc_beta_compensation = 0x10, .power_consumption_target = 50,
+     .power_profile = &POWER_NAJA_DUO},
     {.board_version = "1300", .family = FAMILY_GAMMA_HEX, .pinout = M45_PINOUT_COLOR,
      .fan = M45_FAN_EMC2103, .power = M45_POWER_TPS546, .asic_enable = true,
      .asic_enable_active_high = true, .emc_direct_pwm = true, .temp_flip = true,
-     .display_flip = true, .power_consumption_target = 140},
+     .display_flip = true, .power_consumption_target = 140, .power_profile = &POWER_GAMMA_HEX},
 };
+
+const m45_power_profile_t *m45_board_power_profile(const DeviceConfig *board)
+{
+    return board != NULL && board->power_profile != NULL ? board->power_profile : &POWER_5V;
+}
 
 const DeviceConfig *m45_board_profile_find(const char *board_version)
 {

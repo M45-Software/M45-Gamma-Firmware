@@ -9,7 +9,7 @@
 #include "m45_config.h"
 #include "stratum_payout.h"
 
-#define STRATUM_HASHRATE_MAX_ASICS 2
+#define STRATUM_HASHRATE_MAX_ASICS 6
 #define HASHRATE_SANITY_MAX_GHS 1000000.0
 #define STRATUM_HASH_DOMAIN_COUNT 4
 #define STRATUM_POOL_STATUS_MAX (1 + M45_AUX_POOL_MAX)

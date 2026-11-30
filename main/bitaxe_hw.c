@@ -183,33 +183,33 @@ static void log_asic_temp_no_reading(float temp_c)
         now + pdMS_TO_TICKS(ASIC_TEMP_NO_READING_LOG_MS);
 }
 
-static TPS546_CONFIG gamma_tps546_config_from(const m45_config_t *active)
+static TPS546_CONFIG board_tps546_config(const DeviceConfig *board, const m45_config_t *active)
 {
+    const m45_power_profile_t *power = m45_board_power_profile(board);
+    const float domains = board->family.voltage_domains;
     TPS546_CONFIG config = {0};
-    config.TPS546_INIT_PHASE = TPS546_INIT_PHASE_SINGLE;
+    config.TPS546_INIT_PHASE = power->tps_phases > 1 ? TPS546_INIT_PHASE_ALL : TPS546_INIT_PHASE_SINGLE;
     config.TPS546_INIT_VIN_ON =
         active->safety_input_voltage_expected_min_mv / 1000.0f;
     config.TPS546_INIT_VIN_OFF = active->safety_input_voltage_min_mv / 1000.0f;
-    config.TPS546_INIT_VIN_UV_WARN_LIMIT = 0.0f;
+    config.TPS546_INIT_VIN_UV_WARN_LIMIT = board->power_profile != NULL
+        ? active->safety_input_voltage_expected_min_mv / 1000.0f : 0.0f;
     config.TPS546_INIT_VIN_OV_FAULT_LIMIT =
         active->safety_input_voltage_max_mv / 1000.0f;
-    config.TPS546_INIT_SCALE_LOOP = 0.25f;
-    config.TPS546_INIT_VOUT_MIN = active->safety_asic_voltage_min_mv / 1000.0f;
-    config.TPS546_INIT_VOUT_MAX = active->safety_asic_voltage_max_mv / 1000.0f;
+    config.TPS546_INIT_SCALE_LOOP = domains > 1 ? 0.125f : 0.25f;
+    config.TPS546_INIT_VOUT_MIN = active->safety_asic_voltage_min_mv / 1000.0f * domains;
+    config.TPS546_INIT_VOUT_MAX = active->safety_asic_voltage_max_mv / 1000.0f * domains;
     config.TPS546_INIT_VOUT_COMMAND =
-        m45_config_effective_asic_voltage_mv(active) / 1000.0f;
+        m45_config_effective_asic_voltage_mv(active) / 1000.0f * domains;
     config.TPS546_INIT_IOUT_OC_WARN_LIMIT =
         active->safety_iout_warn_deciamps / 10.0f;
     config.TPS546_INIT_IOUT_OC_FAULT_LIMIT =
         active->safety_iout_fault_deciamps / 10.0f;
-    config.TPS546_INIT_STACK_CONFIG = 0x0000;
-    config.TPS546_INIT_SYNC_CONFIG = 0x10;
+    config.TPS546_INIT_STACK_CONFIG = power->tps_phases - 1;
+    config.TPS546_INIT_SYNC_CONFIG = power->tps_phases > 1 ? 0xD0 : 0x10;
+    memcpy(config.compensation, power->tps_compensation, sizeof(config.compensation));
+    config.require_relative_limits = board->power_profile != NULL;
     return config;
-}
-
-static TPS546_CONFIG gamma_tps546_config(void)
-{
-    return gamma_tps546_config_from(m45_config_get());
 }
 
 static esp_err_t asic_reset_level(int level)
@@ -858,7 +858,7 @@ static void update_power_state(GlobalState *state, const TPS546_StatusSnapshot *
     remember_fault_operating_settings(state);
     state->POWER_MANAGEMENT_MODULE.voltage = snapshot->read_vin;
     state->POWER_MANAGEMENT_MODULE.current = snapshot->read_iout;
-    state->POWER_MANAGEMENT_MODULE.core_voltage = snapshot->read_vout;
+    state->POWER_MANAGEMENT_MODULE.core_voltage = snapshot->read_vout / state->DEVICE_CONFIG.family.voltage_domains;
     state->POWER_MANAGEMENT_MODULE.power = snapshot->read_vout * snapshot->read_iout;
     state->POWER_MANAGEMENT_MODULE.vr_temp = (float)snapshot->read_temp1;
 }
@@ -1045,6 +1045,10 @@ static esp_err_t validate_regulator_safety(GlobalState *state,
 {
     bitaxe_gamma602_safety_limits_t limits;
     bitaxe_gamma602_safety_limits(&limits);
+    const float domains = state->DEVICE_CONFIG.family.voltage_domains;
+    const float rail_min_v = limits.asic_voltage_min_v * domains;
+    const float rail_max_v = limits.asic_voltage_max_v * domains;
+    const float rail_tolerance_v = TPS546_VOUT_TOLERANCE_VOLTS * domains;
 
     if ((snapshot->valid & (1U << TPS546_FIELD_STATUS)) &&
         (snapshot->status_word & TPS546_STATUS_FAULT_MASK)) {
@@ -1086,24 +1090,24 @@ static esp_err_t validate_regulator_safety(GlobalState *state,
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_VOUT)) &&
-        snapshot->read_vout < limits.asic_voltage_min_v) {
+        snapshot->read_vout < rail_min_v) {
         return fail_regulator_safety(
             state, snapshot, "TPS546 VOUT %.3fV < minimum %.3fV while enabled", snapshot->read_vout,
-            limits.asic_voltage_min_v);
+            rail_min_v);
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_VOUT)) &&
-        snapshot->read_vout >= limits.asic_voltage_max_v) {
+        snapshot->read_vout >= rail_max_v) {
         return fail_regulator_safety(
             state, snapshot, "TPS546 VOUT %.3fV >= maximum %.3fV", snapshot->read_vout,
-            limits.asic_voltage_max_v);
+            rail_max_v);
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_VOUT)) && require_target_vout &&
-        fabsf(snapshot->read_vout - target_vout) > TPS546_VOUT_TOLERANCE_VOLTS) {
+        fabsf(snapshot->read_vout - target_vout) > rail_tolerance_v) {
         return fail_regulator_safety(
             state, snapshot, "TPS546 VOUT %.3fV; target %.3fV +/- %.3fV", snapshot->read_vout, target_vout,
-            TPS546_VOUT_TOLERANCE_VOLTS);
+            rail_tolerance_v);
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_TEMP)) &&
@@ -1146,6 +1150,14 @@ static esp_err_t update_asic_temperature(GlobalState *state, float *temp_c)
 {
     esp_err_t err = bitaxe_fan_read_asic_temp_c(state, temp_c);
     if (err != ESP_OK) {
+        const float partial_c = *temp_c + (float)state->DEVICE_CONFIG.temp_offset;
+        const float maximum_c = (float)m45_config_get()->safety_asic_temp_max_c;
+        if (isfinite(partial_c) && !asic_temp_is_no_reading(partial_c) && partial_c >= maximum_c) {
+            remember_fault_asic_temperature(partial_c);
+            safety_shutdownf(state, "ASIC temperature %.1fC >= maximum %.1fC with another sensor unavailable",
+                             partial_c, maximum_c);
+            return ESP_FAIL;
+        }
         if (domain_reboot_recovery_pending()) {
             ESP_LOGW(TAG,
                      "ignoring ASIC temperature read failure while lost-domain auto-reboot is pending: %s",
@@ -1337,10 +1349,11 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
     }
     g_auto_clock_next_tick = now + pdMS_TO_TICKS(AUTO_CLOCK_INTERVAL_MS);
 
+    const bool input_meter = snapshot->input_meter;
+    const float domains = input_meter ? 1.0f : state->DEVICE_CONFIG.family.voltage_domains;
     const float v_now = snapshot->read_vout > 0.0f
                             ? snapshot->read_vout
-                            : (float)current_voltage_mv / 1000.0f;
-    const bool input_meter = snapshot->input_meter;
+                            : (float)current_voltage_mv / 1000.0f * domains;
     const float i_now = input_meter ? snapshot->input_current_a : snapshot->read_iout;
     const float p_now = input_meter ? snapshot->input_power_w : v_now * i_now;
     const float mhz_now = state->POWER_MANAGEMENT_MODULE.actual_frequency > 0.0f
@@ -1419,11 +1432,11 @@ static esp_err_t apply_auto_clock_control(GlobalState *state, float asic_temp_c,
         highest_valid_index = i;
 
         const float frequency_ratio = (float)candidate_frequency_mhz / mhz_now;
-        const float voltage_ratio = ((float)candidate_voltage_mv / 1000.0f) / v_now;
+        const float candidate_rail_v = (float)candidate_voltage_mv / 1000.0f * domains;
+        const float voltage_ratio = candidate_rail_v / v_now;
         const float p_est = p_now * frequency_ratio * voltage_ratio * voltage_ratio;
         const bool upshift_candidate = i > current_index;
-        const float candidate_v = input_meter ? snapshot->read_vin
-                                              : (float)candidate_voltage_mv / 1000.0f;
+        const float candidate_v = input_meter ? snapshot->read_vin : candidate_rail_v;
         const float i_est = candidate_v > 0.0f ? p_est / candidate_v : 0.0f;
         if (!isfinite(p_est) || !isfinite(i_est) || p_est <= 0.0f ||
             i_est <= 0.0f) {
@@ -1853,6 +1866,9 @@ static esp_err_t validate_regulator_startup_snapshot(GlobalState *state,
     *settled = false;
     bitaxe_gamma602_safety_limits_t limits;
     bitaxe_gamma602_safety_limits(&limits);
+    const float domains = state->DEVICE_CONFIG.family.voltage_domains;
+    const float rail_min_v = limits.asic_voltage_min_v * domains;
+    const float rail_max_v = limits.asic_voltage_max_v * domains;
 
     const uint16_t startup_fault_mask = TPS546_STATUS_FAULT_MASK & ~TPS546_STATUS_PGOOD;
     if ((snapshot->valid & (1U << TPS546_FIELD_STATUS)) &&
@@ -1895,10 +1911,10 @@ static esp_err_t validate_regulator_startup_snapshot(GlobalState *state,
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_VOUT)) &&
-        snapshot->read_vout >= limits.asic_voltage_max_v) {
+        snapshot->read_vout >= rail_max_v) {
         return fail_regulator_safety(
             state, snapshot, "TPS546 VOUT %.3fV >= maximum %.3fV", snapshot->read_vout,
-            limits.asic_voltage_max_v);
+            rail_max_v);
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_TEMP)) &&
@@ -1916,8 +1932,8 @@ static esp_err_t validate_regulator_startup_snapshot(GlobalState *state,
     }
 
     if ((snapshot->valid & (1U << TPS546_FIELD_VOUT)) &&
-        snapshot->read_vout >= limits.asic_voltage_min_v &&
-        fabsf(snapshot->read_vout - target_vout) <= TPS546_VOUT_TOLERANCE_VOLTS) {
+        snapshot->read_vout >= rail_min_v &&
+        fabsf(snapshot->read_vout - target_vout) <= TPS546_VOUT_TOLERANCE_VOLTS * domains) {
         *settled = true;
     }
 
@@ -2127,6 +2143,8 @@ static esp_err_t wait_for_regulator_after_enable(GlobalState *state, float targe
     if (state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260) {
         return wait_for_legacy_core_voltage(state, target_vout, m45_config_get());
     }
+    const float domains = state->DEVICE_CONFIG.family.voltage_domains;
+    const float target_rail_v = target_vout * domains;
     const TickType_t started = xTaskGetTickCount();
     const TickType_t timeout_ticks = pdMS_TO_TICKS(TPS546_OUTPUT_SETTLE_TIMEOUT_MS);
 
@@ -2142,7 +2160,7 @@ static esp_err_t wait_for_regulator_after_enable(GlobalState *state, float targe
 
         bool settled = false;
         ESP_RETURN_ON_ERROR(validate_regulator_startup_snapshot(state, &snapshot, &settled,
-                                                                target_vout),
+                                                                target_rail_v),
                             TAG, "TPS546 startup safety validation failed");
         if (settled) {
             const uint32_t elapsed_ms =
@@ -2157,7 +2175,7 @@ static esp_err_t wait_for_regulator_after_enable(GlobalState *state, float targe
         if ((xTaskGetTickCount() - started) >= timeout_ticks) {
             return fail_regulator_safety(
                 state, &snapshot, "TPS546 VOUT %.3fV did not settle to %.3fV +/- %.3fV within %ums",
-                snapshot.read_vout, target_vout, TPS546_VOUT_TOLERANCE_VOLTS,
+                snapshot.read_vout, target_rail_v, TPS546_VOUT_TOLERANCE_VOLTS * domains,
                 TPS546_OUTPUT_SETTLE_TIMEOUT_MS);
         }
 
@@ -2208,7 +2226,7 @@ static void power_monitor_task(void *arg)
                     (g_commanded_voltage_mv > 0
                          ? g_commanded_voltage_mv
                          : m45_config_effective_asic_voltage_mv(m45_config_get())) /
-                        1000.0f,
+                        1000.0f * state->DEVICE_CONFIG.family.voltage_domains,
                     false) != ESP_OK) {
                 give_asic_transition_lock();
                 continue;
@@ -2357,14 +2375,14 @@ esp_err_t bitaxe_gamma602_prepare_io(void)
 esp_err_t bitaxe_gamma602_boot_fan_max(void)
 {
     set_hw_status("fan max");
-    ESP_LOGI(TAG, "setting EMC2101 fan to max before display, network, and core regulator");
+    ESP_LOGI(TAG, "setting fan to max before display, network, and core regulator");
     return bitaxe_fan_boot_max();
 }
 
 esp_err_t bitaxe_gamma602_start_fan(GlobalState *state)
 {
     set_hw_status("fan init");
-    ESP_LOGI(TAG, "initializing EMC2101 fan before display, network, and TPS546");
+    ESP_LOGI(TAG, "initializing fan before display, network, and core regulator");
     return bitaxe_fan_init(state);
 }
 
@@ -2401,7 +2419,7 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         }
     } else {
         ESP_LOGI(TAG, "initializing TPS546 for %s %s", board->family.name, board->board_version);
-        ret = TPS546_init(gamma_tps546_config());
+        ret = TPS546_init(board_tps546_config(board, config));
         if (ret != ESP_OK) {
             return shutdown_and_return(state, "TPS546 init failed", ret);
         }
@@ -2438,7 +2456,7 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         if (ret != ESP_OK) {
             return shutdown_and_return(state, "legacy ASIC voltage or enable failed", ret);
         }
-    } else if ((ret = TPS546_set_vout(volts)) != ESP_OK) {
+    } else if ((ret = TPS546_set_vout(volts * board->family.voltage_domains)) != ESP_OK) {
         if (ret == ESP_ERR_INVALID_STATE) {
             TPS546_StatusSnapshot snapshot;
             (void)TPS546_snapshot_status(&snapshot);
@@ -2732,7 +2750,8 @@ static esp_err_t bitaxe_gamma602_set_voltage_mv_for_config_unlocked(
     }
 
     set_hw_status("voltage update");
-    esp_err_t ret = legacy ? m45_legacy_power_set_voltage(volts) : TPS546_set_vout(volts);
+    esp_err_t ret = legacy ? m45_legacy_power_set_voltage(volts)
+                           : TPS546_set_vout(volts * state->DEVICE_CONFIG.family.voltage_domains);
     if (!legacy && ret == ESP_ERR_INVALID_STATE) {
         TPS546_StatusSnapshot snapshot;
         (void)TPS546_snapshot_status(&snapshot);
@@ -2779,7 +2798,7 @@ esp_err_t bitaxe_gamma602_apply_safety_limits(const m45_config_t *config)
     }
 
     set_hw_status("limit update");
-    const esp_err_t ret = TPS546_apply_limits(gamma_tps546_config_from(config));
+    const esp_err_t ret = TPS546_apply_limits(board_tps546_config(m45_board_profile_default(), config));
     if (ret == ESP_OK) {
         set_hw_status("ready");
     }
@@ -2879,6 +2898,7 @@ void bitaxe_gamma602_safety_limits(bitaxe_gamma602_safety_limits_t *limits)
         fminf(asic_voltage_max_v, target_vout + TPS546_VOUT_TOLERANCE_VOLTS);
     const float iout_warn_a = active->safety_iout_warn_deciamps / 10.0f;
     const float iout_fault_a = active->safety_iout_fault_deciamps / 10.0f;
+    const float target_rail_v = target_vout * m45_board_profile_default()->family.voltage_domains;
 
     *limits = (bitaxe_gamma602_safety_limits_t){
         .input_voltage_min_v = active->safety_input_voltage_min_mv / 1000.0f,
@@ -2898,8 +2918,8 @@ void bitaxe_gamma602_safety_limits(bitaxe_gamma602_safety_limits_t *limits)
         .tps546_temp_max_c = (float)active->safety_tps546_temp_max_c,
         .iout_warn_a = iout_warn_a,
         .iout_fault_a = iout_fault_a,
-        .power_warn_w = target_vout * iout_warn_a,
-        .power_fault_w = target_vout * iout_fault_a,
+        .power_warn_w = target_rail_v * iout_warn_a,
+        .power_fault_w = target_rail_v * iout_fault_a,
         .fan_expected_percent = 100.0f,
     };
 }

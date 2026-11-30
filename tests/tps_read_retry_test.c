@@ -20,7 +20,7 @@ static m45_telemetry_extrema_t g_telemetry_extrema;
 static const char *TAG = "test";
 enum { M45_POWER_TPS546, M45_POWER_DS4432U_INA260 };
 typedef struct {
-    struct { unsigned power; } DEVICE_CONFIG;
+    struct { unsigned power; struct { unsigned voltage_domains; } family; } DEVICE_CONFIG;
     struct { bool hardware_fault; char hardware_fault_msg[1024]; } SYSTEM_MODULE;
     struct { float core_voltage; } POWER_MANAGEMENT_MODULE;
 } GlobalState;
@@ -36,6 +36,7 @@ static uint16_t g_commanded_voltage_mv;
 static unsigned read_calls, write_calls, records, delay_calls, remembered, stored;
 static unsigned read_duration_ms;
 static int failures_left;
+static float write_volts;
 static int64_t now_us;
 static esp_err_t write_result;
 static TPS546_StatusSnapshot sample;
@@ -100,7 +101,7 @@ esp_err_t TPS546_snapshot_status(TPS546_StatusSnapshot *out) {
         .read_vin=5.1f,.read_vout=1.15f,.read_iout=20,.read_temp1=70};
     return ESP_OK;
 }
-esp_err_t TPS546_set_vout(float volts) { (void)volts; write_calls++; return write_result; }
+esp_err_t TPS546_set_vout(float volts) { write_volts = volts; write_calls++; return write_result; }
 static esp_err_t wait_for_regulator_after_enable(GlobalState *s, float volts);
 /* POWER_VALIDATION_UNDER_TEST */
 static esp_err_t wait_for_regulator_after_enable(GlobalState *s, float volts) {
@@ -118,7 +119,8 @@ static void reset(void) {
     hardware_status[0]=last_reason[0]='\0';
 }
 static void expect_safety(TPS546_StatusSnapshot unsafe, bool startup, const char *reason) {
-    reset(); sample=unsafe; failures_left=-1; GlobalState state={0}; TPS546_StatusSnapshot out;
+    reset(); sample=unsafe; failures_left=-1;
+    GlobalState state={.DEVICE_CONFIG.family.voltage_domains = 1}; TPS546_StatusSnapshot out;
     read_duration_ms=250;
     assert(capture_power_snapshot(&state,&out,startup)!=ESP_OK);
     assert(state.SYSTEM_MODULE.hardware_fault && !g_regulator_enabled);
@@ -127,7 +129,8 @@ static void expect_safety(TPS546_StatusSnapshot unsafe, bool startup, const char
     assert(!strcmp(state.SYSTEM_MODULE.hardware_fault_msg, last_reason));
 }
 int main(void) {
-    GlobalState state={0}; TPS546_StatusSnapshot out;
+    const GlobalState single_domain = {.DEVICE_CONFIG.family.voltage_domains = 1};
+    GlobalState state=single_domain; TPS546_StatusSnapshot out;
     reset(); failures_left=1;
     assert(capture_power_snapshot(&state,&out,false)==ESP_OK);
     assert(read_calls==2 && delay_calls==1 && records==2 && stored==1 && remembered==1);
@@ -137,7 +140,7 @@ int main(void) {
     assert(capture_power_snapshot(&state,&out,false)!=ESP_OK);
     assert(now_us==5000000 && read_calls==50 && records==2 && write_calls==0);
     assert(state.SYSTEM_MODULE.hardware_fault && strstr(last_reason,"5000ms"));
-    state=(GlobalState){0}; reset(); failures_left=-1; read_duration_ms=1500;
+    state=single_domain; reset(); failures_left=-1; read_duration_ms=1500;
     assert(capture_power_snapshot(&state,&out,true)!=ESP_OK);
     assert(now_us==6300000 && read_calls==4); // Already-started I2C call can finish after deadline.
     TPS546_StatusSnapshot unsafe={.read_error=ESP_ERR_TIMEOUT,.valid=1U<<TPS546_FIELD_STATUS,
@@ -179,12 +182,12 @@ int main(void) {
     assert(g_telemetry_extrema.vin_valid && g_telemetry_extrema.vin_min_v==4.7f);
     assert(!g_telemetry_extrema.tps_temp_valid);
     // Unread fields can contain garbage but never become measurements.
-    reset(); state=(GlobalState){0}; failures_left=1; sample=unsafe; sample.valid=0;
+    reset(); state=single_domain; failures_left=1; sample=unsafe; sample.valid=0;
     assert(capture_power_snapshot(&state,&out,false)==ESP_OK && !state.SYSTEM_MODULE.hardware_fault);
     reset(); sample.read_error=ESP_ERR_INVALID_ARG; failures_left=-1;
     assert(capture_power_snapshot(&state,&out,false)!=ESP_OK && read_calls==1 && delay_calls==0);
     // Runtime voltage sampling retries the read without repeating the write or restarting ASIC.
-    reset(); state=(GlobalState){0}; failures_left=1;
+    reset(); state=single_domain; failures_left=1;
     assert(bitaxe_gamma602_set_voltage_mv_for_config_unlocked(&state,1200,&config)==ESP_OK);
     assert(write_calls==1 && read_calls==2 && g_commanded_voltage_mv==1200 && g_regulator_enabled);
     reset(); write_result=ESP_ERR_TIMEOUT;
@@ -193,5 +196,21 @@ int main(void) {
     reset(); write_result=ESP_ERR_INVALID_STATE;
     assert(bitaxe_gamma602_set_voltage_mv_for_config_unlocked(&state,1200,&config)==ESP_FAIL);
     assert(state.SYSTEM_MODULE.hardware_fault && read_calls==1 && write_calls==1);
+
+    reset();
+    state=single_domain; state.DEVICE_CONFIG.family.voltage_domains=3;
+    TPS546_StatusSnapshot rail = {.valid=TPS546_SNAPSHOT_ALL_VALID,.operation=OPERATION_ON,
+        .read_vin=5.1f,.read_vout=3.45f,.read_iout=20,.read_temp1=70};
+    bool settled = false;
+    assert(validate_regulator_startup_snapshot(&state, &rail, &settled, 3.45f)==ESP_OK && settled);
+    assert(validate_regulator_safety(&state, &rail, 3.45f, true)==ESP_OK);
+    rail.read_vout=4.25f;
+    assert(validate_regulator_safety(&state, &rail, 3.45f, true)==ESP_FAIL);
+    assert(strstr(last_reason,"maximum 4.200V"));
+    reset();
+    state=single_domain; state.DEVICE_CONFIG.family.voltage_domains=3;
+    failures_left=1; sample=rail; sample.read_vout=3.6f;
+    assert(bitaxe_gamma602_set_voltage_mv_for_config_unlocked(&state,1200,&config)==ESP_OK);
+    assert(write_calls==1 && fabsf(write_volts-3.6f)<0.001f);
     puts("TPS read-only grace, immediate safety faults, and single-write voltage tuning tests passed.");
 }

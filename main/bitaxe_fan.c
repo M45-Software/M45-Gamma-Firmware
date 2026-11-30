@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "emc2101_regs.h"
+#include "m45_aux_thermal.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -67,7 +68,7 @@ static uint8_t g_fan_rpm_window_next;
 static bool g_fan_failsafe_latched;
 static bool g_fan_unstick_active;
 static bool g_fan_auto_off_active;
-static bool g_emc2101_ready;
+static bool g_fan_ready;
 static i2c_master_dev_handle_t g_emc2101_handle;
 
 static esp_err_t emc2101_read_byte(uint8_t reg, uint8_t *value)
@@ -123,6 +124,22 @@ static esp_err_t emc2101_set_boot_max_pwm(void)
     ESP_RETURN_ON_ERROR(emc2101_set_fan_percent(FAN_MAX_PERCENT), TAG,
                         "EMC2101 startup fan max failed");
     return ESP_OK;
+}
+
+static esp_err_t fan_hardware_boot_max(const DeviceConfig *board)
+{
+    if (board->fan == M45_FAN_EMC2101) {
+        return emc2101_set_boot_max_pwm();
+    }
+    ESP_RETURN_ON_ERROR(m45_aux_thermal_init(board), TAG, "fan hardware setup failed");
+    return m45_aux_thermal_set_fan(board, FAN_MAX_PERCENT);
+}
+
+static esp_err_t fan_hardware_set_percent(float percent)
+{
+    const DeviceConfig *board = m45_board_profile_default();
+    return board->fan == M45_FAN_EMC2101 ? emc2101_set_fan_percent(percent)
+                                        : m45_aux_thermal_set_fan(board, percent);
 }
 
 static float fan_percent_from_setting(uint8_t setting)
@@ -205,7 +222,16 @@ static esp_err_t emc2101_read_fan_rpm(uint16_t *rpm)
 static esp_err_t fan_sample_rpm(GlobalState *state, uint16_t *raw_rpm, uint16_t *avg_rpm)
 {
     uint16_t rpm = 0;
-    ESP_RETURN_ON_ERROR(emc2101_read_fan_rpm(&rpm), TAG, "EMC2101 fan tach read failed");
+    const DeviceConfig *board = &state->DEVICE_CONFIG;
+    if (board->fan == M45_FAN_EMC2101) {
+        ESP_RETURN_ON_ERROR(emc2101_read_fan_rpm(&rpm), TAG, "EMC2101 fan tach read failed");
+    } else {
+        uint16_t first, second;
+        ESP_RETURN_ON_ERROR(m45_aux_thermal_read_fans(board, &first, &second), TAG, "fan tach read failed");
+        state->POWER_MANAGEMENT_MODULE.fan_primary_rpm = first;
+        state->POWER_MANAGEMENT_MODULE.fan_secondary_rpm = second;
+        rpm = board->fan == M45_FAN_EMC2302 && second < first ? second : first;
+    }
 
     const uint8_t index = g_fan_rpm_window_next;
     if (g_fan_rpm_window_count == FAN_RPM_WINDOW_SAMPLES) {
@@ -265,7 +291,7 @@ static bool fan_unstick_pulse(GlobalState *state, float raw_asic_temp_c)
 
     for (uint8_t i = 0; i < FAN_UNSTICK_MAX_PULSES_PER_TICK; ++i) {
         ESP_LOGW(TAG, "fan unstuck pulse %u: 0%% then 100%%", (unsigned)(i + 1));
-        esp_err_t err = emc2101_set_fan_percent(0.0f);
+        esp_err_t err = fan_hardware_set_percent(0.0f);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "fan unstuck 0%% pulse failed: %s", esp_err_to_name(err));
             return true;
@@ -273,7 +299,7 @@ static bool fan_unstick_pulse(GlobalState *state, float raw_asic_temp_c)
         state->POWER_MANAGEMENT_MODULE.fan_perc = 0.0f;
         vTaskDelay(pdMS_TO_TICKS(FAN_UNSTICK_PULSE_MS));
 
-        err = emc2101_set_fan_percent(FAN_MAX_PERCENT);
+        err = fan_hardware_set_percent(FAN_MAX_PERCENT);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "fan unstuck 100%% pulse failed: %s", esp_err_to_name(err));
             return true;
@@ -302,7 +328,7 @@ static bool fan_unstick_pulse(GlobalState *state, float raw_asic_temp_c)
 static esp_err_t fan_auto_start_blip(GlobalState *state, float raw_asic_temp_c,
                                      float control_temp_c, float target_temp_c)
 {
-    esp_err_t err = emc2101_set_fan_percent(FAN_MAX_PERCENT);
+    esp_err_t err = fan_hardware_set_percent(FAN_MAX_PERCENT);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "fan auto start blip failed: %s", esp_err_to_name(err));
         return err;
@@ -330,7 +356,7 @@ static esp_err_t fan_apply_override_config(GlobalState *state, float current_per
 
     const float override_percent = (float)config->fan_override_percent;
     if (fabsf(current_percent - override_percent) >= 0.5f) {
-        esp_err_t err = emc2101_set_fan_percent(override_percent);
+        esp_err_t err = fan_hardware_set_percent(override_percent);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "fan override %.0f%% update failed: %s", override_percent,
                      esp_err_to_name(err));
@@ -356,8 +382,8 @@ static bool fan_apply_override(GlobalState *state, float current_percent)
 
 esp_err_t bitaxe_fan_boot_max(void)
 {
-    ESP_LOGI(TAG, "setting EMC2101 fan to %.0f%% PWM for early boot", FAN_MAX_PERCENT);
-    ESP_RETURN_ON_ERROR(emc2101_set_boot_max_pwm(), TAG, "early boot fan max failed");
+    ESP_LOGI(TAG, "setting fan to %.0f%% PWM for early boot", FAN_MAX_PERCENT);
+    ESP_RETURN_ON_ERROR(fan_hardware_boot_max(m45_board_profile_default()), TAG, "early boot fan max failed");
     ESP_LOGI(TAG, "early boot fan forced to %.0f%% PWM", FAN_MAX_PERCENT);
     return ESP_OK;
 }
@@ -370,8 +396,8 @@ esp_err_t bitaxe_fan_apply_config(GlobalState *state, const m45_config_t *config
     if (!config->fan_override_enabled) {
         return ESP_OK;
     }
-    if (!g_emc2101_ready) {
-        ESP_LOGW(TAG, "fan override apply skipped; EMC2101 is not ready");
+    if (!g_fan_ready) {
+        ESP_LOGW(TAG, "fan override apply skipped; fan controller is not ready");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -386,8 +412,8 @@ esp_err_t bitaxe_fan_start_for_asic(GlobalState *state)
     if (state == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!g_emc2101_ready) {
-        ESP_LOGW(TAG, "ASIC fan start skipped; EMC2101 is not ready");
+    if (!g_fan_ready) {
+        ESP_LOGW(TAG, "ASIC fan start skipped; fan controller is not ready");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -395,7 +421,7 @@ esp_err_t bitaxe_fan_start_for_asic(GlobalState *state)
         return bitaxe_fan_apply_config(state, m45_config_get());
     }
 
-    esp_err_t err = emc2101_set_fan_percent(FAN_MAX_PERCENT);
+    esp_err_t err = fan_hardware_set_percent(FAN_MAX_PERCENT);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "ASIC fan start failed: %s", esp_err_to_name(err));
         return err;
@@ -416,12 +442,12 @@ esp_err_t bitaxe_fan_stop_for_asic(GlobalState *state)
     if (state == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!g_emc2101_ready) {
-        ESP_LOGW(TAG, "ASIC fan stop skipped; EMC2101 is not ready");
+    if (!g_fan_ready) {
+        ESP_LOGW(TAG, "ASIC fan stop skipped; fan controller is not ready");
         return ESP_ERR_INVALID_STATE;
     }
 
-    esp_err_t err = emc2101_set_fan_percent(0.0f);
+    esp_err_t err = fan_hardware_set_percent(0.0f);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "ASIC fan stop failed: %s", esp_err_to_name(err));
         return err;
@@ -443,12 +469,12 @@ esp_err_t bitaxe_fan_force_max_if_allowed(GlobalState *state, const char *reason
         ESP_LOGI(TAG, "emergency fan max skipped; no fan configured");
         return ESP_OK;
     }
-    if (!g_emc2101_ready) {
-        ESP_LOGW(TAG, "emergency fan max skipped; EMC2101 is not ready");
+    if (!g_fan_ready) {
+        ESP_LOGW(TAG, "emergency fan max skipped; fan controller is not ready");
         return ESP_ERR_INVALID_STATE;
     }
 
-    esp_err_t err = emc2101_set_fan_percent(FAN_MAX_PERCENT);
+    esp_err_t err = fan_hardware_set_percent(FAN_MAX_PERCENT);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "emergency fan max failed after %s: %s", reason != NULL ? reason : "fault",
                  esp_err_to_name(err));
@@ -468,6 +494,10 @@ esp_err_t bitaxe_fan_force_max_if_allowed(GlobalState *state, const char *reason
 
 esp_err_t bitaxe_fan_read_asic_temp_c(const GlobalState *state, float *temp_c)
 {
+    *temp_c = NAN;
+    if (state->DEVICE_CONFIG.fan != M45_FAN_EMC2101) {
+        return m45_aux_thermal_read_temperature(&state->DEVICE_CONFIG, temp_c);
+    }
     uint8_t temp_msb = 0;
     uint8_t temp_lsb = 0;
 
@@ -496,14 +526,13 @@ esp_err_t bitaxe_fan_read_asic_temp_c(const GlobalState *state, float *temp_c)
 
 esp_err_t bitaxe_fan_init(GlobalState *state)
 {
-    if (g_emc2101_ready) {
-        ESP_LOGI(TAG, "EMC2101 fan controller already initialized");
+    if (g_fan_ready) {
+        ESP_LOGI(TAG, "fan controller already initialized");
         return ESP_OK;
     }
 
-    ESP_LOGI(TAG, "initializing EMC2101 fan controller");
-    ESP_RETURN_ON_ERROR(emc2101_set_boot_max_pwm(), TAG, "EMC2101 fan max init failed");
-    g_emc2101_ready = true;
+    ESP_LOGI(TAG, "initializing fan controller");
+    ESP_RETURN_ON_ERROR(fan_hardware_boot_max(&state->DEVICE_CONFIG), TAG, "fan max init failed");
     state->POWER_MANAGEMENT_MODULE.fan_perc = FAN_MAX_PERCENT;
     g_fan_cool_samples = 0;
     g_fan_auto_off_samples = 0;
@@ -512,7 +541,7 @@ esp_err_t bitaxe_fan_init(GlobalState *state)
     g_fan_auto_off_active = false;
     ESP_LOGI(TAG, "fan startup forced to %.0f%% PWM", FAN_MAX_PERCENT);
 
-    if (state->DEVICE_CONFIG.emc_ideality_factor != 0x00) {
+    if (state->DEVICE_CONFIG.fan == M45_FAN_EMC2101 && state->DEVICE_CONFIG.emc_ideality_factor != 0) {
         ESP_RETURN_ON_ERROR(emc2101_write_byte(EMC2101_IDEALITY_FACTOR,
                                                state->DEVICE_CONFIG.emc_ideality_factor),
                             TAG, "EMC2101 ideality config failed");
@@ -523,8 +552,12 @@ esp_err_t bitaxe_fan_init(GlobalState *state)
 
     const m45_config_t *config = m45_config_get();
     const float target_temp_c = fan_target_temp_c_from_config(config);
-    ESP_RETURN_ON_ERROR(bitaxe_fan_apply_config(state, config), TAG,
-                        "EMC2101 fan config apply failed");
+    g_fan_ready = true;
+    const esp_err_t err = bitaxe_fan_apply_config(state, config);
+    if (err != ESP_OK) {
+        g_fan_ready = false;
+        return err;
+    }
     ESP_LOGI(TAG, "fan initialized at %.0f%% PWM; target %.0f C; tach sampling starts in monitor",
              state->POWER_MANAGEMENT_MODULE.fan_perc, target_temp_c);
 
@@ -599,7 +632,7 @@ void bitaxe_fan_update_auto(GlobalState *state, float raw_asic_temp_c, float con
         if (current_percent >= (FAN_MAX_PERCENT - 0.5f)) {
             return;
         }
-        esp_err_t err = emc2101_set_fan_percent(FAN_MAX_PERCENT);
+        esp_err_t err = fan_hardware_set_percent(FAN_MAX_PERCENT);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "fan failsafe PWM update failed: %s", esp_err_to_name(err));
             return;
@@ -630,7 +663,7 @@ void bitaxe_fan_update_auto(GlobalState *state, float raw_asic_temp_c, float con
             if (current_percent <= 0.5f) {
                 return;
             }
-            esp_err_t err = emc2101_set_fan_percent(0.0f);
+            esp_err_t err = fan_hardware_set_percent(0.0f);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "fan auto-off update failed: %s", esp_err_to_name(err));
                 return;
@@ -692,7 +725,7 @@ void bitaxe_fan_update_auto(GlobalState *state, float raw_asic_temp_c, float con
         return;
     }
 
-    esp_err_t err = emc2101_set_fan_percent(next_percent);
+    esp_err_t err = fan_hardware_set_percent(next_percent);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "fan PWM update failed: %s", esp_err_to_name(err));
         return;

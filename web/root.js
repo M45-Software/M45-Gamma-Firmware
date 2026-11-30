@@ -28,6 +28,7 @@ const LIMIT_RANGES={
 'limit-tps546-temp-max':[60,110,0,LIMIT_MAX_U16],
 'limit-iout-warn':[5,33,0,LIMIT_MAX_DECIAMPS_A],
 'limit-iout-fault':[6,33,0,LIMIT_MAX_DECIAMPS_A]};
+let powerProfileLoaded=false;
 const REFRESH_WARN_MS=10000;
 const UPDATE_WEB_FLASHER_URL='https://m45-software.github.io/M45-Gamma-Firmware/';
 const UPDATE_RELEASES_URL=`${UPDATE_WEB_FLASHER_URL}canonical-releases.json`;
@@ -343,6 +344,23 @@ function setLimitRangeMode(unrestricted,clampValues=false){Object.entries(LIMIT_
 const el=$(id),min=unrestricted?r[2]:r[0],max=unrestricted?r[3]:id==='limit-asic-voltage-max'?coreSafetyMaxMv:r[1];el.min=min;el.max=max;
 if(clampValues){const v=num(el.value);if(Number.isFinite(v))setVal(id,clamp(v,min,max))}});
 $('oc-limits-card').classList.toggle('oc-limits-unrestricted-active',unrestricted)}
+function updatePowerProfile(status){
+  const p=status.power_profile;
+  if(powerProfileLoaded||!p)return;
+  powerProfileLoaded=true;
+  Object.assign(LIMIT_DEFAULTS,{
+    inputMin:p.vin_stop_low_mv,inputExpectedMin:p.vin_watch_low_mv,
+    inputExpectedMax:p.vin_watch_high_mv,inputMax:p.vin_stop_high_mv,
+    asicMin:p.core_min_mv,ioutWarnDa:p.iout_warn_da,ioutFaultDa:p.iout_fault_da,
+  });
+  LIMIT_RANGES['limit-input-voltage-min'].splice(0,2,p.vin_stop_low_min_mv,p.vin_stop_low_max_mv);
+  LIMIT_RANGES['limit-input-voltage-expected-min'].splice(0,2,p.vin_stop_low_min_mv,p.vin_stop_high_mv);
+  LIMIT_RANGES['limit-input-voltage-expected-max'].splice(0,2,p.vin_stop_low_min_mv,p.vin_stop_high_mv);
+  LIMIT_RANGES['limit-input-voltage-max'].splice(0,2,p.vin_stop_high_min_mv,p.vin_stop_high_mv);
+  LIMIT_RANGES['limit-asic-voltage-min'][0]=p.core_min_mv;
+  LIMIT_RANGES['limit-iout-warn'][1]=LIMIT_RANGES['limit-iout-fault'][1]=p.iout_fault_da/10;
+  setLimitRangeMode($('limit-unrestricted').checked);
+}
 function setLimitAmp(id,deciamps){setVal(id,n((Number(deciamps)||0)/10,1))}
 function limitAmpDa(id){const minDa=Math.round((Number($(id).min)||0)*10),maxDa=Math.round((Number($(id).max)||30)*10);
 return clamp(Math.round((Number(val(id))||0)*10),minDa,maxDa)}
@@ -564,6 +582,7 @@ bar.className='bar '+c;state.className='pill '+c;state.textContent=c==='ok'?'OK'
 function setRanges(s){const l=s.limits;if(!l)return;
 const haveTps=s.tps546_valid,asicTemp=num(s.asic_temp_c)>0?s.asic_temp_c:NaN;
 const legacy=s.power_source==='ina260',haveInput=legacy&&s.ina260_valid;
+const nominal=Number(s.nominal_input_v)||5;
 $('vr-temp-card').classList.toggle('hidden',legacy);
 document.querySelectorAll('.tps546-only').forEach(el=>el.classList.toggle('hidden',legacy));
 txt('watts-label',legacy?'Input Watts':'ASIC Watts');txt('iout-label',legacy?'Input Current':'Current');
@@ -573,11 +592,13 @@ setMetric('asic-temp',asicTemp,1,{min:30,max:70,goodMin:30,goodMax:l.asic_temp_e
 warnHigh:l.asic_temp_expected_max_c,badHigh:l.asic_temp_max_c,text:`Target ${n(asicTempTarget,0)} C | watch ${n(l.asic_temp_expected_max_c,0)} C | stop ${n(l.asic_temp_max_c,0)} C`});
 setMetric('vr-temp',haveTps?s.tps546_temp_c:NaN,0,{min:30,max:120,goodMin:30,goodMax:l.tps546_temp_expected_max_c,
 warnHigh:l.tps546_temp_expected_max_c,badHigh:l.tps546_temp_max_c,text:`Watch ${n(l.tps546_temp_expected_max_c,0)} C | stop ${n(l.tps546_temp_max_c,0)} C`});
-setMetric('vin',haveTps?s.tps546_read_vin:haveInput?s.input_voltage_v:NaN,2,{min:4.5,max:5.5,
+setMetric('vin',haveTps?s.tps546_read_vin:haveInput?s.input_voltage_v:NaN,2,
+{min:Math.min(nominal-.5,l.input_voltage_min_v),max:Math.max(nominal+.5,l.input_voltage_max_v),
 goodMin:l.input_voltage_expected_min_v,goodMax:l.input_voltage_expected_max_v,warnLow:l.input_voltage_expected_min_v,
 warnHigh:l.input_voltage_expected_max_v,badLow:l.input_voltage_min_v,badHigh:l.input_voltage_max_v,
 text:`Watch ${n(l.input_voltage_expected_min_v,2)}-${n(l.input_voltage_expected_max_v,2)} V | stop <${n(l.input_voltage_min_v,2)} or >=${n(l.input_voltage_max_v,2)} V`});
-setMetric('vout',haveTps?s.tps546_read_vout:haveInput?s.core_adc_v:NaN,3,{min:0.92,max:1.38,
+setMetric('vout',haveTps?s.core_voltage_v??s.tps546_read_vout:haveInput?s.core_adc_v:NaN,3,
+{min:Math.min(.92,l.asic_voltage_min_v),max:Math.max(1.38,l.asic_voltage_max_v),
 goodMin:l.asic_voltage_expected_min_v,goodMax:l.asic_voltage_expected_max_v,warnLow:l.asic_voltage_expected_min_v,
 warnHigh:l.asic_voltage_expected_max_v,badLow:l.asic_voltage_min_v,badHigh:l.asic_voltage_max_v,
 text:`Watch ${n(l.asic_voltage_expected_min_v,3)}-${n(l.asic_voltage_expected_max_v,3)} V | stop <${n(l.asic_voltage_min_v,3)} or >=${n(l.asic_voltage_max_v,3)} V`});
@@ -587,9 +608,9 @@ if(legacy){
   setMetric('iout',haveInput?s.input_current_a:NaN,2,{min:0,max:10,goodMin:0,
     goodMax:s.input_current_limit_a,badHigh:s.input_current_limit_a,text:`Input limit ${n(s.input_current_limit_a,1)} A`});
 }else{
-setMetric('watts',haveTps?s.asic_power_watts:NaN,1,{min:10,max:50,goodMin:0,goodMax:l.power_warn_w,
+setMetric('watts',haveTps?s.asic_power_watts:NaN,1,{min:10,max:Math.max(50,l.power_fault_w*1.1),goodMin:0,goodMax:l.power_warn_w,
 warnHigh:l.power_warn_w,badHigh:l.power_fault_w,text:`Watch ${n(l.power_warn_w,1)} W | fault ${n(l.power_fault_w,1)} W`});
-setMetric('iout',haveTps?s.tps546_read_iout:NaN,2,{min:10,max:40,goodMin:0,goodMax:l.iout_warn_a,
+setMetric('iout',haveTps?s.tps546_read_iout:NaN,2,{min:10,max:Math.max(40,l.iout_fault_a*1.1),goodMin:0,goodMax:l.iout_warn_a,
 warnHigh:l.iout_warn_a,badHigh:l.iout_fault_a,text:`Watch ${n(l.iout_warn_a,1)} A | fault ${n(l.iout_fault_a,1)} A`});
 }
 const fanAuto=s.fan_auto===true,fanPercent=num(s.fan_percent),fanDisabled=!fanAuto&&fanPercent<=0.5,fanNearMax=fanAuto&&fanPercent>80;
@@ -597,7 +618,8 @@ const fanColdOff=fanAuto&&fanPercent<=0.5&&Number.isFinite(asicTemp)&&asicTemp<(
 setMetric('fan',s.fan_percent,0,{min:0,max:100,goodMin:fanDisabled?0:20,goodMax:100,warnLow:fanDisabled||fanColdOff?null:20,
 warnHigh:fanDisabled?null:fanAuto?80.000001:null,sparkValue:s.fan_rpm,sparkMin:0,sparkMax:9000,sparkDecimals:0,sparkUnit:' RPM',text:fanDisabled?'disabled':fanColdOff?'Warming to target':fanNearMax?'Near cooling max!':`${s.fan_rpm==null?'--':s.fan_rpm} RPM | expected ${n(l.fan_expected_percent,0)}% fixed`});
 if(fanDisabled){$('fan-state').className='pill';$('fan-state').textContent='DISABLED'}
-txt('fan-rpm',fanDisabled?'disabled':`${fmt(s.fan_rpm)} RPM`);
+txt('fan-rpm',fanDisabled?'disabled':s.fan_count===2?
+  `${fmt(s.fan_primary_rpm)} / ${fmt(s.fan_secondary_rpm)} RPM`:`${fmt(s.fan_rpm)} RPM`);
 setMetric('hashrate',s.hashrate_ghs,0,{min:0,max:2500,goodMin:0,goodMax:2500,text:''});
 const hp=clamp(num(s.asic_error_rate_percent),0,100),hf=$('hashrate-bar').querySelector('.fill'),hl=$('hashrate-loss'),hw=parseFloat(hf.style.width)||0;
 const loss=Number.isFinite(hp)?hw*(hp/100):0;hl.style.left=Math.max(0,hw-loss)+'%';hl.style.width=Math.min(hw,loss)+'%';
@@ -687,7 +709,7 @@ if(last&&(valid<last.valid||errors<last.errors))calRateSamples=[];calRateSamples
 calRateSamples=calRateSamples.slice(-(CAL_RATE_WINDOW_SAMPLES+1));const first=calRateSamples[0];
 if(first&&calRateSamples.length>1){const mins=(now-first.t)/60000;if(mins>0){resultRate=(valid-first.valid)/mins;errRate=(errors-first.errors)/mins}}}
 const legacy=s.power_source==='ina260',readSource=legacy?'ADC':'TPS';
-const setMv=num(s.voltage_mv),readMv=s.tps546_valid?num(s.tps546_read_vout)*1000:s.ina260_valid?num(s.core_adc_v)*1000:NaN;
+const setMv=num(s.voltage_mv),readMv=s.tps546_valid?num(s.core_voltage_v??s.tps546_read_vout)*1000:s.ina260_valid?num(s.core_adc_v)*1000:NaN;
 const mv=Number.isFinite(readMv)&&readMv>0?readMv:setMv,temp=num(s.asic_temp_c)>0?num(s.asic_temp_c):NaN,hash=num(s.hashrate_ghs);
 const expected=num(s.expected_hashrate_ghs),fan=num(s.fan_percent),rpm=num(s.fan_rpm),jth=joulesPerTh(legacy?s.input_power_w:s.asic_power_watts,hash);
 txt('cal-voltage',Number.isFinite(setMv)?`${n(setMv,0)} mV`:'--');txt('cal-vout',Number.isFinite(readMv)?`${readSource} ${n(readMv,0)} mV`:`${readSource} --`);
@@ -1145,7 +1167,7 @@ const multiPool=!!s.multi_pool_enabled;
 const device=s.device_name||'M45-Firmware';const title=`${device}: ${s.model||s.asic_model||'--'}`;txt('toolbar-title',title);document.title=title;
 txt('firmware-version',s.version||'unknown');
 txt('build-id',s.build_id||'unknown');txt('build-time',s.build_time||'unknown');
-updateVersionFromStatus(s);updateClockProfile(s);
+updateVersionFromStatus(s);updateClockProfile(s);updatePowerProfile(s);
 txt('tps-model',s.tps546_model||'--');
 const asicOn=s.booting===true||s.asic_power_enabled!==false;
 txt('asic-model',s.asic_ready?asicName(s):s.booting?'Booting':asicOn?'Not ready':'Off');$('asic-model').className=s.asic_ready?'summary-value':'summary-value muted';
