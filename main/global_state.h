@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/semphr.h"
+#include "m45_asic_driver.h"
 #include "m45_board_profile.h"
 #include "mining.h"
 #include "m45_config.h"
@@ -48,6 +49,7 @@ typedef struct {
 
 typedef struct {
     DeviceConfig DEVICE_CONFIG;
+    const m45_asic_driver_t *asic_driver;
     PowerManagementModule POWER_MANAGEMENT_MODULE;
     SystemModule SYSTEM_MODULE;
     AsicTaskModule ASIC_TASK_MODULE;

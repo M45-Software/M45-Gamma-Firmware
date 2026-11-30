@@ -406,7 +406,7 @@ void BM1370_send_work(void * pvParameters, bm_job * next_bm_job)
     GlobalState * GLOBAL_STATE = (GlobalState *) pvParameters;
 
     BM1370_job job;
-    id = (id + 24) % 128;
+    id = (id + 24) % M45_ASIC_JOB_SLOTS;
     job.job_id = id;
     job.num_midstates = next_bm_job->num_midstates > 0 ? next_bm_job->num_midstates : 1;
     memcpy(&job.starting_nonce, &next_bm_job->starting_nonce, 4);

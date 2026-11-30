@@ -2,7 +2,7 @@
 
 ![M45 Bitaxe web dashboard](docs/screenshots/dashboard.png)
 
-M45 is experimental firmware for Bitaxe Gamma and Gamma Duo miners. It provides a
+M45 is experimental firmware for Bitaxe miners. It provides a
 local web dashboard, QR-assisted setup, weighted multi-pool mining, and opt-in
 overclock controls while booting at stock ASIC settings by default.
 
@@ -50,11 +50,11 @@ ESP-Miner-compatible API routes.
 
 ### Hardware
 
-The experimental hardware branch builds for Bitaxe Gamma `600`, `601`,
-`602`, and `603` and Gamma Duo `650`. These revisions share the following hardware:
+The experimental hardware branch builds for Ultra `207`, Supra `402` and
+`403`, Gamma `600` through `603`, and Gamma Duo `650`. These boards share
+the following hardware:
 
 - ESP32-S3 with 16 MB flash and octal PSRAM.
-- BM1370 ASICs. Gamma runs one chip at a stock `525 MHz`. Gamma Duo runs two BM1370XP chips at a stock `400 MHz`. Both use `1150 mV` at stock.
 - TPS546 PMBus regulator at I2C address `0x24`.
 - EMC2101 fan controller on the Bitaxe I2C bus.
 - SSD1306 OLED at `0x3c`, `128x32`, on the Bitaxe I2C bus.
@@ -78,9 +78,12 @@ M45 also recognizes the built-in profiles from
 | Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 |
 
 The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
-display. The table lists the tracked upstream hardware. CI builds and packages
-the Gamma and Gamma Duo targets. Physical validation of the experimental branch
-is pending.
+display. The table lists the tracked upstream hardware. CI checks the eight
+enabled targets. Physical validation is pending for all eight.
+
+Stock tuning is `485 MHz / 1200 mV` for Ultra 207, `490 MHz / 1166 mV` for
+Supra 402/403, `525 MHz / 1150 mV` for Gamma 600–603, and
+`400 MHz / 1150 mV` for Gamma Duo 650.
 
 Gamma Duo startup requires both chips. The dashboard displays four hashrate
 domains per chip. Its Auto Clock uses the upstream `350`, `375`, `380`, `400`,
@@ -252,7 +255,7 @@ scripts/docker-build.sh
 Firmware artifacts are written to `build/docker/`. Docker builds use repository
 defaults and do not embed local Wi-Fi or pool settings.
 
-The default target is Gamma 602. Select an experimental Gamma revision with
+The default target is Gamma 602. Select an experimental board with
 `--board-version` and use a distinct build and output directory for each board.
 For example, build the Gamma 603 firmware and web-flasher package with:
 
@@ -321,7 +324,7 @@ skipping unchanged flash writes.
 Run `python3 tests/run-asic-temperature.py` for checks of the missing-temperature
 timeout, startup/recovery grace, valid-read recovery, and immediate hard faults.
 
-Run `python3 tests/run-hardware-startup.py`,
+Run `python3 tests/run-hardware-startup.py`, `python3 tests/run-bm136x.py`,
 `python3 tests/run-tps-read-retry.py`, `python3 tests/run-asic-rx-quiesce.py`,
 `tests/run-tps-readback.sh`, and `tests/run-chip-detection.sh` for sanitized
 checks covering the read grace window, hard-fault exclusions, startup failures,

@@ -483,6 +483,7 @@ function updateClockProfile(status){
   if(clockProfileLoaded)return;
   stockFrequency=Number(status.stock_frequency_mhz)||stockFrequency;
   stockVoltage=Number(status.stock_voltage_mv)||stockVoltage;
+  $('cfg-voltage').step=stockVoltage%5===0?'5':'1';
   if(Array.isArray(status.clock_presets_mhz)){
     clockPresets=status.clock_presets_mhz.filter(f=>Number.isInteger(f)&&f>0&&f<=MAX_FREQUENCY);
   }

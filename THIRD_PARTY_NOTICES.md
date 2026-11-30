@@ -2,7 +2,7 @@
 
 ## bitaxeorg/esp-miner
 
-This firmware uses BM1370 hardware/protocol details from `bitaxeorg/esp-miner`.
+This firmware uses Bitmain ASIC hardware/protocol details from `bitaxeorg/esp-miner`.
 The board registry in `main/m45_board_profile.c` adapts built-in hardware
 profiles from ESP-Miner v2.15.4, commit
 `d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80`.
@@ -20,6 +20,8 @@ Hardware/protocol details used from this upstream project:
   handling.
 - Gamma Duo clock presets, multi-chip BM1370 core-register initialization, and
   addressed hashrate counter reads from ESP-Miner v2.15.4.
+- BM1366 and BM1368 initialization sequences, PLL parameters, job and result
+  layouts, and stock clock presets. The adaptation is in `main/bm136x.c`.
 
 Local firmware behavior, Stratum protocol handling, Bitcoin job construction,
 hashing utilities, app state, TPS546 PMBus control, OLED, Wi-Fi, HTTP, and

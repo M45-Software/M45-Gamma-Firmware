@@ -3757,6 +3757,8 @@ static esp_err_t espminer_system_asic_handler(httpd_req_t *req)
         700, 750, 800, 850, 900, 950, 1000, 1050, 1100, 1150,
         1200, 1250, 1300, 1350, 1370,
     };
+    static const uint16_t ultra_voltage_options[] = {1100, 1150, 1200, 1250, 1300};
+    static const uint16_t supra_voltage_options[] = {1100, 1150, 1166, 1200, 1250, 1300};
 
     cJSON *root = cJSON_CreateObject();
     if (root == NULL) {
@@ -3781,8 +3783,16 @@ static esp_err_t espminer_system_asic_handler(httpd_req_t *req)
                                     sizeof(frequency_options) / sizeof(frequency_options[0]));
     }
     cJSON_AddNumberToObject(root, "defaultVoltage", m45_config_stock_voltage_mv());
-    espminer_add_number_options(root, "voltageOptions", voltage_options,
-                                sizeof(voltage_options) / sizeof(voltage_options[0]));
+    if (asic->model == M45_ASIC_BM1366) {
+        espminer_add_number_options(root, "voltageOptions", ultra_voltage_options,
+                                    sizeof(ultra_voltage_options) / sizeof(ultra_voltage_options[0]));
+    } else if (asic->model == M45_ASIC_BM1368) {
+        espminer_add_number_options(root, "voltageOptions", supra_voltage_options,
+                                    sizeof(supra_voltage_options) / sizeof(supra_voltage_options[0]));
+    } else {
+        espminer_add_number_options(root, "voltageOptions", voltage_options,
+                                    sizeof(voltage_options) / sizeof(voltage_options[0]));
+    }
     return send_cjson_response(req, root);
 }
 

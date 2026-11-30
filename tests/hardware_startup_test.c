@@ -13,6 +13,7 @@ typedef unsigned TickType_t;
 #define ESP_ERR_NO_MEM 0x101
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_INVALID_STATE 0x103
+#define ESP_ERR_NOT_SUPPORTED 0x106
 #define ESP_ERR_TIMEOUT 0x107
 #define M45_FAULT_MESSAGE_MAX 1023
 #define ASIC_POWER_OFF_MIN_MS 1000
@@ -27,13 +28,21 @@ typedef unsigned TickType_t;
 #define ESP_LOGI(...) ((void)0)
 #define ESP_RETURN_ON_ERROR(call, ...) do { esp_err_t e_ = (call); if (e_ != ESP_OK) return e_; } while (0)
 
+typedef struct GlobalState GlobalState;
 typedef struct {
+    uint8_t (*init)(GlobalState *);
+    int (*set_max_baud)(void);
+    const char *chain_failure;
+} TestAsicDriver;
+
+struct GlobalState {
+    const TestAsicDriver *asic_driver;
     struct { bool hardware_fault; unsigned power_fault; char hardware_fault_msg[1024]; } SYSTEM_MODULE;
     struct { void *active_jobs; } ASIC_TASK_MODULE;
     void *valid_jobs;
     bool ASIC_initalized;
     struct { float actual_frequency, frequency_value, power, current, core_voltage, chip_temp_avg; } POWER_MANAGEMENT_MODULE;
-} GlobalState;
+};
 typedef struct { bool overclock_enabled, asic_voltage_temp_compensation_enabled; unsigned safety_asic_temp_max_c; } m45_config_t;
 static const m45_config_t config = {.safety_asic_temp_max_c = 69};
 static TickType_t tick, off_tick, g_asic_temp_grace_until, g_domain_reboot_grace_until;
@@ -141,6 +150,7 @@ static uint8_t BM1370_init(GlobalState *s) {
     s->POWER_MANAGEMENT_MODULE.actual_frequency = 525; return 1;
 }
 static int BM1370_set_max_baud(void) { return 1000000; }
+static const TestAsicDriver test_driver = {BM1370_init, BM1370_set_max_baud, "no BM1370 detected"};
 static esp_err_t SERIAL_set_baud(int baud) { (void)baud; ++baud_changes; return fail(BAUD) ? ESP_FAIL : ESP_OK; }
 static void stratum_minimal_pause_work(void) { ++pauses; work_paused = true; }
 static void stratum_minimal_resume_work(void) { ++resumes; work_paused = false; }
@@ -161,7 +171,8 @@ static void give_asic_transition_lock(void) { assert(locks == 1); --locks; }
 
 static GlobalState state;
 static void reset(enum failure kind, int count) {
-    state = (GlobalState){.ASIC_TASK_MODULE.active_jobs = &state, .valid_jobs = &state};
+    state = (GlobalState){.asic_driver = &test_driver,
+                          .ASIC_TASK_MODULE.active_jobs = &state, .valid_jobs = &state};
     tick = off_tick = 0; g_regulator_enabled = g_tps546_ready = off_recorded = false;
     work_paused = false;
     g_chip_count = g_commanded_voltage_mv = 0;
@@ -179,6 +190,12 @@ int main(void) {
     assert(strstr(last_record, "read recovered"));
     assert(state.ASIC_initalized && g_regulator_enabled && shutdowns == 0 && tps_inits == 0);
     assert(!state.SYSTEM_MODULE.hardware_fault && state.SYSTEM_MODULE.hardware_fault_msg[0] == '\0');
+
+    reset(NONE, 0);
+    state.asic_driver = NULL;
+    assert(bitaxe_gamma602_set_asic_power(&state, true, true) == ESP_ERR_NOT_SUPPORTED);
+    assert(tps_inits == 0 && detections == 0 && !g_regulator_enabled);
+    assert(strstr(last_record, "ASIC driver unavailable") != NULL);
 
     const enum failure failures[] = {NO_CHIP, SERIAL, BAUD, TPS_INIT, RESET, FAN_INIT, TPS_SET, MONITOR};
     for (unsigned i = 0; i < sizeof(failures) / sizeof(failures[0]); ++i) {

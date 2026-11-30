@@ -8,7 +8,6 @@
 #include <stdarg.h>
 #include <string.h>
 
-#include "bm1370.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -31,7 +30,6 @@
 #include "utils.h"
 
 #define ASIC_RESET_GPIO CONFIG_GPIO_ASIC_RESET
-#define ASIC_JOB_SLOTS 128
 #define TPS546_STATUS_FAULT_MASK                                                                  \
     (TPS546_STATUS_OFF | TPS546_STATUS_VOUT_OV | TPS546_STATUS_IOUT_OC | TPS546_STATUS_VIN_UV |   \
      TPS546_STATUS_TEMP | TPS546_STATUS_PGOOD)
@@ -2144,6 +2142,7 @@ void bitaxe_gamma602_init_state(GlobalState *state)
 
     const DeviceConfig *profile = m45_config_board_profile();
     state->DEVICE_CONFIG = *(profile != NULL ? profile : m45_board_profile_default());
+    state->asic_driver = m45_asic_driver_for(state->DEVICE_CONFIG.family.asic.model);
     const m45_config_t *config = m45_config_get();
     state->POWER_MANAGEMENT_MODULE.frequency_value =
         (float)m45_config_effective_asic_frequency_mhz(config);
@@ -2171,8 +2170,8 @@ void bitaxe_gamma602_init_state(GlobalState *state)
     }
     reset_mining_telemetry_gate();
 
-    state->ASIC_TASK_MODULE.active_jobs = calloc(ASIC_JOB_SLOTS, sizeof(bm_job *));
-    state->valid_jobs = calloc(ASIC_JOB_SLOTS, sizeof(uint8_t));
+    state->ASIC_TASK_MODULE.active_jobs = calloc(M45_ASIC_JOB_SLOTS, sizeof(bm_job *));
+    state->valid_jobs = calloc(M45_ASIC_JOB_SLOTS, sizeof(uint8_t));
     if (state->ASIC_TASK_MODULE.active_jobs == NULL || state->valid_jobs == NULL) {
         ESP_LOGE(TAG, "failed to allocate ASIC job tables");
         set_hw_status("job table alloc failed");
@@ -2206,6 +2205,9 @@ esp_err_t bitaxe_gamma602_start_fan(GlobalState *state)
 
 static esp_err_t initialize_hardware_unlocked(GlobalState *state)
 {
+    if (state->asic_driver == NULL) {
+        return shutdown_and_return(state, "ASIC driver unavailable", ESP_ERR_NOT_SUPPORTED);
+    }
     if (state->ASIC_TASK_MODULE.active_jobs == NULL || state->valid_jobs == NULL) {
         return shutdown_and_return(state, "ASIC job tables missing", ESP_ERR_NO_MEM);
     }
@@ -2218,7 +2220,8 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
     reset_power_average_window();
 
     set_hw_status("regulator init");
-    ESP_LOGI(TAG, "initializing TPS546 for Gamma %s", state->DEVICE_CONFIG.board_version);
+    ESP_LOGI(TAG, "initializing TPS546 for %s %s", state->DEVICE_CONFIG.family.name,
+             state->DEVICE_CONFIG.board_version);
     ret = TPS546_init(gamma_tps546_config());
     if (ret != ESP_OK) {
         return shutdown_and_return(state, "TPS546 init failed", ret);
@@ -2240,7 +2243,7 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
                !have_startup_temp) {
         ESP_LOGW(TAG, "ASIC temp unavailable; starting without voltage compensation");
     }
-    ESP_LOGI(TAG, "setting BM1370 core voltage to %.3f V", volts);
+    ESP_LOGI(TAG, "setting ASIC core voltage to %.3f V", volts);
     ret = TPS546_set_vout(volts);
     if (ret != ESP_OK) {
         if (ret == ESP_ERR_INVALID_STATE) {
@@ -2278,14 +2281,12 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
     SERIAL_clear_buffer();
 
     set_hw_status("asic detect");
-    g_chip_count = BM1370_init(state);
+    g_chip_count = state->asic_driver->init(state);
     if (g_chip_count == 0) {
-        set_hw_status("no BM1370");
-        ESP_LOGE(TAG, "no BM1370 chips detected");
-        return shutdown_and_return(state, "no BM1370 detected", ESP_FAIL);
+        return shutdown_and_return(state, state->asic_driver->chain_failure, ESP_FAIL);
     }
 
-    ret = SERIAL_set_baud(BM1370_set_max_baud());
+    ret = SERIAL_set_baud(state->asic_driver->set_max_baud());
     if (ret != ESP_OK) {
         return shutdown_and_return(state, "ASIC baud change failed", ret);
     }
@@ -2317,8 +2318,8 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         xTaskGetTickCount() + pdMS_TO_TICKS(DOMAIN_REBOOT_STARTUP_GRACE_MS);
     set_hw_status("ready");
 
-    ESP_LOGI(TAG, "Gamma %s ASIC ready: %u chip(s), %.0f MHz, %d mV",
-             state->DEVICE_CONFIG.board_version, g_chip_count,
+    ESP_LOGI(TAG, "%s %s ASIC ready: %u chip(s), %.0f MHz, %d mV",
+             state->DEVICE_CONFIG.family.name, state->DEVICE_CONFIG.board_version, g_chip_count,
              state->POWER_MANAGEMENT_MODULE.actual_frequency,
              g_commanded_voltage_mv);
     return ESP_OK;
@@ -2490,11 +2491,11 @@ static esp_err_t bitaxe_gamma602_set_frequency_mhz_unlocked(GlobalState *state,
     set_hw_status("clock update");
     SERIAL_clear_buffer();
     bitaxe_gamma602_clear_jobs(state);
-    do_frequency_transition(state, BM1370_send_hash_frequency);
-    BM1370_set_nonce_space(BM1370_NONCE_SPACE_PERCENT,
-                           state->POWER_MANAGEMENT_MODULE.actual_frequency,
-                           bitaxe_gamma602_chip_count(),
-                           state->DEVICE_CONFIG.family.asic.core_count);
+    do_frequency_transition(state, state->asic_driver->set_frequency);
+    state->asic_driver->set_nonce_space(state->asic_driver->nonce_space_fraction,
+                                        state->POWER_MANAGEMENT_MODULE.actual_frequency,
+                                        bitaxe_gamma602_chip_count(),
+                                        state->DEVICE_CONFIG.family.asic.core_count);
     vTaskDelay(pdMS_TO_TICKS(ASIC_FREQUENCY_SETTLE_MS));
     SERIAL_clear_buffer();
     bitaxe_gamma602_clear_jobs(state);
@@ -2589,7 +2590,7 @@ void bitaxe_gamma602_clear_jobs(GlobalState *state)
     }
 
     pthread_mutex_lock(&state->valid_jobs_lock);
-    for (int i = 0; i < ASIC_JOB_SLOTS; ++i) {
+    for (int i = 0; i < M45_ASIC_JOB_SLOTS; ++i) {
         state->valid_jobs[i] = 0;
         if (state->ASIC_TASK_MODULE.active_jobs[i] != NULL) {
             free_bm_job(state->ASIC_TASK_MODULE.active_jobs[i]);
@@ -2606,7 +2607,7 @@ void bitaxe_gamma602_clear_pool_jobs(GlobalState *state, uint8_t pool_id)
     }
 
     pthread_mutex_lock(&state->valid_jobs_lock);
-    for (int i = 0; i < ASIC_JOB_SLOTS; ++i) {
+    for (int i = 0; i < M45_ASIC_JOB_SLOTS; ++i) {
         bm_job *job = state->ASIC_TASK_MODULE.active_jobs[i];
         if (job == NULL || job->pool_id != pool_id) {
             continue;

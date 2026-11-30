@@ -9,6 +9,7 @@ for test_script in \
     tests/run-tps-read-retry.py \
     tests/run-telemetry-extrema-store.py \
     tests/run-asic-rx-quiesce.py \
+    tests/run-bm136x.py \
     tests/run-auto-clock-voltage.py; do
     python3 "$test_script"
 done

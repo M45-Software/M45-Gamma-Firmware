@@ -16,7 +16,6 @@
 #include <time.h>
 
 #include "bitaxe_hw.h"
-#include "bm1370.h"
 #include "build_info.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
@@ -72,11 +71,10 @@
 #define HASH_COUNTER_LSB 4294967296.0
 #define ASIC_JOB_DISPATCH_PERCENT 0.80f
 #define ASIC_JOB_MIN_INTERVAL_MS 20
-#define ASIC_JOB_ID_ROTATION_JOBS 16
 #define STRATUM_POOL_SCHEDULER_FRAME_JOBS 80
 #define STRATUM_POOL_SLICE_MAX_JOBS 12
-#if STRATUM_POOL_SLICE_MAX_JOBS >= ASIC_JOB_ID_ROTATION_JOBS
-#error "Pool slices must stay below the BM1370 job-id rotation"
+#if STRATUM_POOL_SLICE_MAX_JOBS >= M45_ASIC_MIN_JOB_ID_ROTATION
+#error "Pool slices must stay below the shortest ASIC job-id rotation"
 #endif
 #define STRATUM_MINER_MODEL "M45-Firmware"
 #define STRATUM_MINER_VERSION_CHARS 7
@@ -1480,7 +1478,7 @@ static void asic_hashrate_monitor_task(void *arg)
             xSemaphoreTake(g_work_reset_lock, portMAX_DELAY);
             if (g_state->ASIC_initalized && !atomic_load(&g_work_paused)) {
                 read_started_us = (uint64_t)esp_timer_get_time();
-                BM1370_read_registers(g_state->DEVICE_CONFIG.family.asic_count);
+                g_state->asic_driver->poll_registers(g_state->DEVICE_CONFIG.family.asic_count);
             }
             xSemaphoreGive(g_work_reset_lock);
             if (read_started_us != 0) {
@@ -1544,7 +1542,7 @@ static double current_block_alert_diff(void)
     return result;
 }
 
-static int bm1370_job_interval_ms(void);
+static int asic_job_interval_ms(void);
 
 #ifdef M45_ASIC_LOSS_METRICS
 static void metric_inc(atomic_ullong *counter)
@@ -3115,7 +3113,7 @@ static bool ensure_asic_version_mask(uint8_t pool_id, uint32_t mask)
     }
 
     if (g_state != NULL && g_state->ASIC_initalized) {
-        BM1370_set_version_mask(usable_mask);
+        g_state->asic_driver->set_version_mask(usable_mask);
     }
     if (g_state != NULL) {
         g_state->version_mask = usable_mask;
@@ -3144,7 +3142,7 @@ static bool ensure_asic_job_difficulty(uint8_t pool_id, double difficulty)
         return true;
     }
     if (g_state != NULL && g_state->ASIC_initalized) {
-        BM1370_set_job_difficulty(difficulty);
+        g_state->asic_driver->set_difficulty(difficulty);
     }
     STRATUM_LOGI("asic ticket difficulty %.2f for %s pool", difficulty,
                  pool_id_name(pool_id));
@@ -4262,7 +4260,7 @@ static bool generate_and_send_work(job_pool_state_t *pool_work, uint32_t work_ep
 #ifdef M45_ASIC_LOSS_METRICS
         const uint64_t send_started_us = (uint64_t)esp_timer_get_time();
 #endif
-        BM1370_send_work(g_state, job);
+        g_state->asic_driver->send_work(g_state, job);
 #ifdef M45_ASIC_LOSS_METRICS
         metric_record_job_send((uint64_t)esp_timer_get_time() - send_started_us);
 #endif
@@ -4289,7 +4287,7 @@ static bool generate_and_send_work(job_pool_state_t *pool_work, uint32_t work_ep
     return true;
 }
 
-static int bm1370_job_interval_ms(void)
+static int asic_job_interval_ms(void)
 {
     const float frequency_mhz = g_state->POWER_MANAGEMENT_MODULE.actual_frequency;
     if (g_job_interval_ms > 0 && g_job_interval_frequency_mhz == frequency_mhz) {
@@ -4297,13 +4295,17 @@ static int bm1370_job_interval_ms(void)
     }
 
     const AsicConfig *asic = &g_state->DEVICE_CONFIG.family.asic;
+    const unsigned chips = g_state->DEVICE_CONFIG.family.asic_count;
+    if (g_state->asic_driver->use_profile_job_interval) {
+        return asic->default_asic_timeout / _next_power_of_two(chips);
+    }
     const int small_cores_up = _next_power_of_two(asic->small_core_count);
     const int cores_up = _next_power_of_two(asic->core_count);
     const size_t parallel_midstates =
         (cores_up > 0 && small_cores_up >= cores_up) ? (size_t)(small_cores_up / cores_up) : 1;
     const double timeout = calculate_bm_timeout_ms(
         frequency_mhz,
-        g_state->DEVICE_CONFIG.family.asic_count,
+        chips,
         asic->small_core_count,
         asic->core_count,
         parallel_midstates,
@@ -4734,7 +4736,7 @@ static void job_task(void *arg)
                 }
 
                 const uint64_t scheduled_us = next_dispatch_us;
-                const int interval_ms = bm1370_job_interval_ms();
+                const int interval_ms = asic_job_interval_ms();
                 const uint64_t interval_us = (uint64_t)interval_ms * 1000ULL;
                 if (scheduled_us != 0 && now_us > scheduled_us) {
                     metric_record_dispatch_late(now_us - scheduled_us, interval_us);
@@ -4847,7 +4849,7 @@ static task_result *read_asic_result(void)
     // Recheck after taking the lock so a receive cannot begin after the
     // transition task has paused work and drained the previous receive.
     if (g_state->ASIC_initalized && !atomic_load(&g_work_paused)) {
-        result = BM1370_process_work(g_state);
+        result = g_state->asic_driver->receive_result(g_state);
         if (!g_state->ASIC_initalized || atomic_load(&g_work_paused)) {
             result = NULL;
         }
@@ -4904,7 +4906,7 @@ static void result_task(void *arg)
         bool job_valid = false;
 
         pthread_mutex_lock(&g_state->valid_jobs_lock);
-        if (job_id < 128 && g_state->valid_jobs[job_id] != 0) {
+        if (job_id < M45_ASIC_JOB_SLOTS && g_state->valid_jobs[job_id] != 0) {
             const bm_job *active_job = g_state->ASIC_TASK_MODULE.active_jobs[job_id];
             if (active_job != NULL && active_job->jobid != NULL &&
                 active_job->extranonce2 != NULL) {

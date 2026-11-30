@@ -23,30 +23,36 @@ int main(void)
                (strcmp(upstream_boards[i], M45_FIRMWARE_BOARD_VERSION) == 0));
     }
 
-    const DeviceConfig *gamma = m45_board_profile_default();
-    assert(gamma == m45_board_profile_resolve(NULL, NULL, false));
-    assert(gamma == m45_board_profile_resolve(M45_FIRMWARE_BOARD_VERSION,
+    const DeviceConfig *build = m45_board_profile_default();
+    assert(build == m45_board_profile_resolve(NULL, NULL, false));
+    assert(build == m45_board_profile_resolve(M45_FIRMWARE_BOARD_VERSION,
                                               M45_FIRMWARE_BOARD_VERSION, true));
     const DeviceConfig *legacy = m45_board_profile_resolve(NULL, NULL, true);
     assert(legacy == m45_board_profile_find("602"));
-    assert(m45_board_profile_matches_build(legacy) == (gamma == legacy));
+    assert(m45_board_profile_matches_build(legacy) == (build == legacy));
     assert(m45_board_profile_resolve("602", "603", false) == NULL);
     assert(m45_board_profile_resolve("1300", "602", false) == NULL);
     assert(m45_board_profile_resolve("unknown", "602", false) == NULL);
     assert(m45_board_profile_resolve(NULL, "", false) == NULL);
     assert(m45_board_profile_resolve(NULL, "000", false) == NULL);
     assert(!m45_board_profile_matches_build(NULL));
-    assert(gamma->power == M45_POWER_TPS546);
-    assert(gamma->fan == M45_FAN_EMC2101);
-    const bool duo = strcmp(gamma->board_version, "650") == 0;
-    assert(gamma->family.asic_count == (duo ? 2 : 1));
-    assert(gamma->family.asic.stock_frequency_mhz == (duo ? 400 : 525));
-    assert(gamma->family.asic.stock_voltage_mv == 1150);
-    if (duo) {
-        assert(gamma->family.asic.clock_preset_count == 5);
-        assert(gamma->family.asic.clock_presets_mhz[0] == 350);
-        assert(gamma->family.asic.clock_presets_mhz[4] == 410);
-    }
+    assert(build->power == M45_POWER_TPS546);
+    assert(build->fan == M45_FAN_EMC2101);
+    const DeviceConfig *duo = m45_board_profile_find("650");
+    assert(duo->family.asic_count == 2);
+    assert(duo->family.asic.stock_frequency_mhz == 400);
+    assert(duo->family.asic.stock_voltage_mv == 1150);
+    assert(duo->family.asic.clock_preset_count == 5);
+    assert(duo->family.asic.clock_presets_mhz[0] == 350);
+    assert(duo->family.asic.clock_presets_mhz[4] == 410);
+    const DeviceConfig *ultra = m45_board_profile_find("207");
+    assert(ultra->family.asic.model == M45_ASIC_BM1366);
+    assert(ultra->family.asic.stock_frequency_mhz == 485);
+    assert(ultra->family.asic.stock_voltage_mv == 1200);
+    const DeviceConfig *supra = m45_board_profile_find("403");
+    assert(supra->family.asic.model == M45_ASIC_BM1368);
+    assert(supra->family.asic.stock_frequency_mhz == 490);
+    assert(supra->family.asic.stock_voltage_mv == 1166);
 
     const DeviceConfig *legacy_ultra = m45_board_profile_find("204");
     assert(legacy_ultra->plug_sense && !legacy_ultra->asic_enable);

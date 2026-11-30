@@ -13,7 +13,11 @@
 #define pdTRUE 1
 typedef pthread_mutex_t *SemaphoreHandle_t;
 typedef struct { int value; } task_result;
-static struct { bool ASIC_initalized; } state = {.ASIC_initalized = true}, *g_state = &state;
+static task_result *BM1370_process_work(void *);
+static const struct TestAsicDriver { task_result *(*receive_result)(void *); }
+    driver = {BM1370_process_work};
+static struct { bool ASIC_initalized; const struct TestAsicDriver *asic_driver; }
+    state = {.ASIC_initalized = true, .asic_driver = &driver}, *g_state = &state;
 static atomic_bool g_work_paused;
 static pthread_mutex_t rx_mutex = PTHREAD_MUTEX_INITIALIZER;
 static SemaphoreHandle_t g_asic_result_lock = &rx_mutex;
