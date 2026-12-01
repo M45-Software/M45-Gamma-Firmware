@@ -10,31 +10,41 @@ static const uint16_t gamma_duo_presets_mhz[] = {350, 375, 380, 400, 410};
 static const uint16_t max_presets_mhz[] = {400, 425, 450, 475, 485, 500, 525, 550, 575, 600};
 static const uint16_t ultra_presets_mhz[] = {400, 425, 450, 475, 485, 500, 525, 550, 575};
 static const uint16_t supra_presets_mhz[] = {400, 425, 450, 475, 485, 490, 500, 525, 550, 575};
+static const uint16_t gamma_hex_presets_mhz[] = {400, 490, 525, 550, 600, 625, 690};
+static const uint16_t naja_presets_mhz[] = {327, 350, 375, 380, 400, 410};
 #define PRESET_COUNT(presets) (sizeof(presets) / sizeof((presets)[0]))
 _Static_assert(PRESET_COUNT(gamma_duo_presets_mhz) <= M45_ASIC_CLOCK_PRESET_MAX &&
                PRESET_COUNT(max_presets_mhz) <= M45_ASIC_CLOCK_PRESET_MAX &&
                PRESET_COUNT(ultra_presets_mhz) <= M45_ASIC_CLOCK_PRESET_MAX &&
+               PRESET_COUNT(gamma_hex_presets_mhz) <= M45_ASIC_CLOCK_PRESET_MAX &&
+               PRESET_COUNT(naja_presets_mhz) <= M45_ASIC_CLOCK_PRESET_MAX &&
                PRESET_COUNT(supra_presets_mhz) <= M45_ASIC_CLOCK_PRESET_MAX, "clock preset capacity");
 
 static const AsicConfig ASIC_MAX = {
     M45_ASIC_BM1397, "BM1397", 425, 1400, 256, 168, 672, 20,
-    max_presets_mhz, PRESET_COUNT(max_presets_mhz), 1
+    max_presets_mhz, PRESET_COUNT(max_presets_mhz), 1, 1, 1
 };
 static const AsicConfig ASIC_ULTRA = {
     M45_ASIC_BM1366, "BM1366", 485, 1200, 256, 112, 894, 2000,
-    ultra_presets_mhz, PRESET_COUNT(ultra_presets_mhz), 4
+    ultra_presets_mhz, PRESET_COUNT(ultra_presets_mhz), 4, 1, 1
 };
 static const AsicConfig ASIC_SUPRA = {
     M45_ASIC_BM1368, "BM1368", 490, 1166, 256, 80, 1276, 500,
-    supra_presets_mhz, PRESET_COUNT(supra_presets_mhz), 4
+    supra_presets_mhz, PRESET_COUNT(supra_presets_mhz), 4, 1, 1
 };
-static const AsicConfig ASIC_GAMMA = {M45_ASIC_BM1370, "BM1370", 525, 1150, 256, 128, 2040, 500, NULL, 0, 4};
+static const AsicConfig ASIC_GAMMA = {M45_ASIC_BM1370, "BM1370", 525, 1150, 256, 128, 2040, 500, NULL, 0, 4, 1, 1};
 static const AsicConfig ASIC_GAMMA_DUO = {
     M45_ASIC_BM1370, "BM1370", 400, 1150, 256, 128, 2040, 500,
-    gamma_duo_presets_mhz, PRESET_COUNT(gamma_duo_presets_mhz), 4
+    gamma_duo_presets_mhz, PRESET_COUNT(gamma_duo_presets_mhz), 4, 1, 1
 };
-static const AsicConfig ASIC_GAMMA_HEX = {M45_ASIC_BM1370, "BM1370", 690, 1200, 256, 128, 2040, 500, NULL, 0, 4};
-static const AsicConfig ASIC_NAJA_DUO = {M45_ASIC_BM1373, "BM1372/BM1373", 327, 1000, 256, 128, 6725, 500, NULL, 0, 4};
+static const AsicConfig ASIC_GAMMA_HEX = {
+    M45_ASIC_BM1370, "BM1370", 690, 1200, 256, 128, 2040, 500,
+    gamma_hex_presets_mhz, PRESET_COUNT(gamma_hex_presets_mhz), 4, 1, 1
+};
+static const AsicConfig ASIC_NAJA_DUO = {
+    M45_ASIC_BM1373, "BM1372/BM1373", 327, 1000, 256, 128, 6725, 500,
+    naja_presets_mhz, PRESET_COUNT(naja_presets_mhz), 4, 3, 2
+};
 
 static const FamilyConfig FAMILY_MAX = {"Max", ASIC_MAX, 1, 1, 5};
 static const FamilyConfig FAMILY_ULTRA = {"Ultra", ASIC_ULTRA, 1, 1, 5};

@@ -21,7 +21,7 @@ def function(source, name):
 
 source = (ROOT / 'main/bitaxe_hw.c').read_text()
 functions = '\n'.join(function(source, name) for name in [
-    'bitaxe_gamma602_log_read_retry', 'shutdown_and_return', 'initialize_hardware_unlocked',
+    'bitaxe_gamma602_log_read_retry', 'turn_off_tps546', 'shutdown_and_return', 'initialize_hardware_unlocked',
     'bitaxe_gamma602_start_hardware_unlocked',
     'bitaxe_gamma602_set_asic_power'])
 test = (ROOT / 'tests/hardware_startup_test.c').read_text()

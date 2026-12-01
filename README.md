@@ -50,9 +50,9 @@ ESP-Miner-compatible API routes.
 
 ### Hardware
 
-The experimental hardware branch builds for the 23 board IDs marked below.
-These boards use an ESP32-S3 with 16 MB flash and octal PSRAM. They have an
-SSD1306 OLED at `0x3c` on the original Bitaxe I2C bus.
+The experimental hardware branch builds for all 25 board IDs below. These
+boards use an ESP32-S3 with 16 MB flash and octal PSRAM. The original pinout
+uses an SSD1306 OLED at `0x3c`.
 
 M45 also recognizes the built-in profiles from
 [ESP-Miner v2.15.4](https://github.com/bitaxeorg/ESP-Miner/tree/d212a0f948cb3ffd90c7ca9572e9b2cf2d865d80).
@@ -69,17 +69,21 @@ M45 also recognizes the built-in profiles from
 | Gamma Duo | `650` | 2 × BM1370XP | TPS546 | EMC2101 | Enabled |
 | Supra Hex | `701`, `702` | 6 × BM1368 | TPS546, 12 V input | EMC2302, TMP1075 | Enabled |
 | Gamma Turbo | `801` | 2 × BM1370 | TPS546, 12 V input | EMC2103 | Enabled |
-| Naja Duo | `1201` | 2 × BM1372/BM1373 | TPS546, two voltage domains, 12 V input | EMC2103 | Pending |
-| Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 | Pending |
+| Naja Duo | `1201` | 2 × BM1372/BM1373 | TPS546, two voltage domains, 12 V input | EMC2103 | Enabled |
+| Gamma Hex | `1300` | 6 × BM1370 | TPS546, two voltage domains, 12 V input | EMC2103 | Enabled |
 
-The Naja Duo and Gamma Hex use the Bitaxe Color pinout and an ST7789
-display. CI builds all enabled targets. Physical validation is pending for
-every experimental target.
+The Naja Duo and Gamma Hex use the Bitaxe Color pinout and a 320×170 ST7789
+display. M45 preserves its setup QR codes, recovery screens, mining status,
+and display sleep on that panel. Color builds use USB Serial/JTAG for the
+console because GPIO43 and GPIO44 carry I2C.
+
+CI builds the 25 targets above. Physical validation is pending for every
+profile on this branch, including Gamma 602.
 
 Stock tuning is `425 MHz / 1400 mV` for Max, `485 MHz / 1200 mV` for Ultra and
 Hex, `490 MHz / 1166 mV` for Supra and Supra Hex, `525 MHz / 1150 mV` for
-Gamma 600–603 and Gamma Turbo, and
-`400 MHz / 1150 mV` for Gamma Duo 650.
+Gamma 600–603 and Gamma Turbo, `400 MHz / 1150 mV` for Gamma Duo 650,
+`327 MHz / 1000 mV` for Naja Duo, and `690 MHz / 1200 mV` for Gamma Hex.
 
 On DS4432U boards, the dashboard shows input power and current from INA260
 and core voltage from the ESP32-S3 ADC. Core-voltage tuning and automatic
@@ -92,7 +96,9 @@ remain live in that state.
 The 12 V profiles have their own VIN warning and shutdown limits and regulator
 current limits. Hex and Supra Hex default to an `11.0–14.8 V` input window
 and a `30 A` output-current limit. Gamma Turbo defaults to `10.5–14.8 V`
-and `55 A`. Core tuning uses the voltage per domain. On a three-domain Hex
+and `55 A`. Naja Duo and Gamma Hex default to `10.5–14.0 V` and use
+`55 A` and `160 A` output-current limits respectively.
+Core tuning uses the voltage per domain. On a three-domain Hex
 at a `1200 mV` core target, the regulator command is `3.600 V`. The
 dashboard shows both fan speeds on Hex and Supra Hex and uses the warmer of
 the two temperature readings.

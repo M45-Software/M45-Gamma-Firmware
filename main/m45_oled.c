@@ -14,9 +14,11 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "i2c_bitaxe.h"
 #include "m45_config.h"
+#include "m45_color_display.h"
 #include "qrcode.h"
 #include "stratum_minimal.h"
 #include "wifi_http.h"
@@ -50,6 +52,8 @@
 
 static const char *TAG = "m45_oled";
 static esp_lcd_panel_handle_t g_panel;
+static bool g_color_display;
+static SemaphoreHandle_t g_frame_lock;
 static uint8_t g_frame[OLED_FRAME_BYTES];
 static uint8_t g_previous_frame[OLED_FRAME_BYTES];
 static bool g_full_refresh = true;
@@ -192,23 +196,34 @@ static void oled_draw_centered_scaled(int y, const char *text, int scale)
     oled_draw_text_scaled(x, y, text, scale);
 }
 
+static bool display_ready(void)
+{
+    return g_frame_lock != NULL && (g_panel != NULL || g_color_display);
+}
+
 static void oled_set_invert(bool invert)
 {
-    if (g_panel == NULL || g_oled_sleeping || g_oled_inverted == invert) {
+    if (!display_ready() || g_oled_sleeping || g_oled_inverted == invert) {
         return;
     }
-    if (esp_lcd_panel_invert_color(g_panel, invert) == ESP_OK) {
+    if (g_color_display) {
+        g_oled_inverted = invert;
+        g_full_refresh = true;
+    } else if (esp_lcd_panel_invert_color(g_panel, invert) == ESP_OK) {
         g_oled_inverted = invert;
     }
 }
 
 static void oled_flush(void)
 {
-    if (g_panel == NULL || g_oled_sleeping) {
+    if (!display_ready() || g_oled_sleeping) {
         return;
     }
     if (g_full_refresh || memcmp(g_frame, g_previous_frame, sizeof(g_frame)) != 0) {
-        if (esp_lcd_panel_draw_bitmap(g_panel, 0, 0, OLED_WIDTH, OLED_HEIGHT, g_frame) == ESP_OK) {
+        const esp_err_t err = g_color_display
+            ? m45_color_display_draw_mono(g_frame, OLED_WIDTH, OLED_HEIGHT, g_oled_inverted)
+            : esp_lcd_panel_draw_bitmap(g_panel, 0, 0, OLED_WIDTH, OLED_HEIGHT, g_frame);
+        if (err == ESP_OK) {
             memcpy(g_previous_frame, g_frame, sizeof(g_previous_frame));
             g_full_refresh = false;
         }
@@ -412,24 +427,25 @@ static bool oled_alert_button_pressed(void)
 
 static void oled_display_sleep(void)
 {
-    if (g_panel == NULL || g_oled_sleeping) {
+    if (!display_ready() || g_oled_sleeping) {
         return;
     }
-    if (g_oled_inverted &&
-        esp_lcd_panel_invert_color(g_panel, false) == ESP_OK) {
-        g_oled_inverted = false;
-    }
-    if (esp_lcd_panel_disp_on_off(g_panel, false) == ESP_OK) {
+    oled_set_invert(false);
+    const esp_err_t err = g_color_display ? m45_color_display_set_on(false)
+                                          : esp_lcd_panel_disp_on_off(g_panel, false);
+    if (err == ESP_OK) {
         g_oled_sleeping = true;
     }
 }
 
 static void oled_display_wake(void)
 {
-    if (g_panel == NULL || !g_oled_sleeping) {
+    if (!display_ready() || !g_oled_sleeping) {
         return;
     }
-    if (esp_lcd_panel_disp_on_off(g_panel, true) == ESP_OK) {
+    const esp_err_t err = g_color_display ? m45_color_display_set_on(true)
+                                          : esp_lcd_panel_disp_on_off(g_panel, true);
+    if (err == ESP_OK) {
         g_oled_sleeping = false;
         g_full_refresh = true;
         g_oled_inverted = false;
@@ -696,7 +712,7 @@ static void draw_status_view(GlobalState *state, const stratum_minimal_stats_t *
     draw_runtime_mining_qr_view(stats, asic_temp_c, vr_temp_c);
 }
 
-esp_err_t m45_oled_init(void)
+static esp_err_t init_ssd1306(void)
 {
     i2c_master_bus_handle_t bus = NULL;
     ESP_RETURN_ON_ERROR(i2c_bitaxe_get_master_bus_handle(&bus), TAG, "I2C bus unavailable");
@@ -726,6 +742,11 @@ esp_err_t m45_oled_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(g_panel), TAG, "OLED reset failed");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(g_panel), TAG, "OLED init failed");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(g_panel, true), TAG, "OLED on failed");
+    return ESP_OK;
+}
+
+esp_err_t m45_oled_init(const DeviceConfig *board)
+{
     gpio_config_t button_config = {
         .pin_bit_mask = 1ULL << CONFIG_GPIO_BUTTON_BOOT,
         .mode = GPIO_MODE_INPUT,
@@ -733,10 +754,18 @@ esp_err_t m45_oled_init(void)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    ESP_RETURN_ON_ERROR(gpio_config(&button_config), TAG, "OLED alert button config failed");
+    ESP_RETURN_ON_ERROR(gpio_config(&button_config), TAG, "display button config failed");
+    if (board->pinout == M45_PINOUT_COLOR) {
+        ESP_RETURN_ON_ERROR(m45_color_display_init(board->display_flip), TAG, "color display init failed");
+        g_color_display = true;
+    } else {
+        ESP_RETURN_ON_ERROR(init_ssd1306(), TAG, "OLED init failed");
+    }
+    g_frame_lock = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(g_frame_lock != NULL, ESP_ERR_NO_MEM, TAG, "display frame lock missing");
     g_last_oled_input_tick = xTaskGetTickCount();
     g_button_was_pressed = oled_alert_button_pressed();
-    ESP_LOGI(TAG, "OLED ready: %dx%d", OLED_WIDTH, OLED_HEIGHT);
+    ESP_LOGI(TAG, "%s display ready", g_color_display ? "ST7789" : "SSD1306");
     return ESP_OK;
 }
 
@@ -755,11 +784,13 @@ static void oled_status_task(void *arg)
 
         if (button_edge && !m45_config_hardware_identity_allowed() &&
             wifi_http_retained_axeos_available()) {
+            xSemaphoreTake(g_frame_lock, portMAX_DELAY);
             memset(g_frame, 0, sizeof(g_frame));
             oled_draw_centered_scaled(8, "RETURNING TO", 1);
             oled_draw_centered_scaled(18, "AXEOS", 1);
             g_full_refresh = true;
             oled_flush();
+            xSemaphoreGive(g_frame_lock);
             const esp_err_t err = wifi_http_select_retained_axeos();
             if (err == ESP_OK) {
                 vTaskDelay(pdMS_TO_TICKS(500));
@@ -769,6 +800,7 @@ static void oled_status_task(void *arg)
                      esp_err_to_name(err));
         }
 
+        xSemaphoreTake(g_frame_lock, portMAX_DELAY);
         if (button_edge) {
             const bool woke_display = oled_record_input(now);
             if (stats.block_alert_active && !woke_display) {
@@ -780,6 +812,7 @@ static void oled_status_task(void *arg)
 
         oled_update_sleep_state(now, stats.block_alert_active, config);
         if (g_oled_sleeping) {
+            xSemaphoreGive(g_frame_lock);
             vTaskDelay(pdMS_TO_TICKS(OLED_STATUS_REFRESH_MS));
             continue;
         }
@@ -789,6 +822,7 @@ static void oled_status_task(void *arg)
             oled_set_invert(false);
             oled_draw_factory_reset_view();
             oled_flush();
+            xSemaphoreGive(g_frame_lock);
             vTaskDelay(pdMS_TO_TICKS(OLED_STATUS_REFRESH_MS));
             continue;
         }
@@ -813,6 +847,7 @@ static void oled_status_task(void *arg)
         }
 
         oled_flush();
+        xSemaphoreGive(g_frame_lock);
         const uint32_t delay_ms = stats.block_alert_active
                                       ? OLED_ALERT_REFRESH_MS
                                       : (mining_active ? OLED_MINING_REFRESH_MS
@@ -828,7 +863,7 @@ void m45_oled_start_status_task(GlobalState *state)
 
 m45_oled_recovery_action_t m45_oled_recovery_action(void)
 {
-    if (g_panel == NULL || !oled_alert_button_pressed()) {
+    if (!display_ready() || !oled_alert_button_pressed()) {
         return M45_OLED_RECOVERY_NONE;
     }
 
@@ -857,21 +892,24 @@ m45_oled_recovery_action_t m45_oled_recovery_action(void)
 
 void m45_oled_show_wifi_recovery(void)
 {
-    if (g_panel == NULL) {
+    if (!display_ready()) {
         return;
     }
+    xSemaphoreTake(g_frame_lock, portMAX_DELAY);
     memset(g_frame, 0, sizeof(g_frame));
     oled_draw_centered_scaled(8, "SETUP AP MODE", 1);
     oled_draw_centered_scaled(18, "SET NEW WIFI", 1);
     g_full_refresh = true;
     oled_flush();
+    xSemaphoreGive(g_frame_lock);
 }
 
 void m45_oled_show_factory_reset(void)
 {
-    if (g_panel == NULL) {
+    if (!display_ready()) {
         return;
     }
+    xSemaphoreTake(g_frame_lock, portMAX_DELAY);
     g_factory_reset_view = true;
     oled_display_wake();
     oled_set_invert(false);
@@ -879,12 +917,14 @@ void m45_oled_show_factory_reset(void)
     oled_draw_factory_reset_view();
     g_full_refresh = true;
     oled_flush();
+    xSemaphoreGive(g_frame_lock);
 }
 
 #else
 
-esp_err_t m45_oled_init(void)
+esp_err_t m45_oled_init(const DeviceConfig *board)
 {
+    (void)board;
     return ESP_OK;
 }
 

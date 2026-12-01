@@ -91,6 +91,11 @@ int main(void)
     const DeviceConfig *naja = m45_board_profile_find("1201");
     assert(naja->pinout == M45_PINOUT_COLOR && naja->asic_enable_active_high);
     assert(naja->family.asic.model == M45_ASIC_BM1373 && naja->family.voltage_domains == 2);
+    assert(naja->family.asic.init_attempts == 3 && naja->family.asic.domain_hashrate_multiplier == 2);
+    assert(naja->family.asic.clock_presets_mhz[0] == 327 && naja->family.asic.clock_preset_count == 6);
+    const DeviceConfig *gamma_hex = m45_board_profile_find("1300");
+    assert(gamma_hex->pinout == M45_PINOUT_COLOR && gamma_hex->display_flip && gamma_hex->emc_direct_pwm);
+    assert(gamma_hex->family.asic_count == 6 && gamma_hex->family.asic.stock_frequency_mhz == 690);
 
     puts("Board profile registry, identity matching, and backend gate passed.");
     return 0;

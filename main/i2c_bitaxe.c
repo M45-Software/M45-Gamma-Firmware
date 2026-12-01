@@ -76,7 +76,7 @@ static esp_err_t transfer_with_retries(i2c_master_dev_handle_t dev_handle,
     return err;
 }
 
-esp_err_t i2c_bitaxe_init(void)
+esp_err_t i2c_bitaxe_init(m45_board_pinout_t pinout)
 {
     if (s_i2c_bus != NULL) {
         return ESP_OK;
@@ -85,8 +85,8 @@ esp_err_t i2c_bitaxe_init(void)
     const i2c_master_bus_config_t bus_config = {
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .i2c_port = I2C_MASTER_PORT,
-        .scl_io_num = CONFIG_GPIO_I2C_SCL,
-        .sda_io_num = CONFIG_GPIO_I2C_SDA,
+        .scl_io_num = pinout == M45_PINOUT_COLOR ? GPIO_NUM_43 : CONFIG_GPIO_I2C_SCL,
+        .sda_io_num = pinout == M45_PINOUT_COLOR ? GPIO_NUM_44 : CONFIG_GPIO_I2C_SDA,
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };

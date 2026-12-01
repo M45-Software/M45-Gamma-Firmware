@@ -12,6 +12,7 @@ for test_script in \
     tests/run-asic-rx-quiesce.py \
     tests/run-bm136x.py \
     tests/run-bm1397.py \
+    tests/run-color-display.py \
     tests/run-auto-clock-voltage.py; do
     python3 "$test_script"
 done

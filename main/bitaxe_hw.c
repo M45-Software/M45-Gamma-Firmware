@@ -23,6 +23,7 @@
 #include "m45_fault_log.h"
 #include "m45_fault_context.h"
 #include "m45_legacy_power.h"
+#include "m45_asic_power_gpio.h"
 #include "m45_telemetry_extrema_store.h"
 #include "mining.h"
 #include "asic_serial.h"
@@ -209,16 +210,18 @@ static TPS546_CONFIG board_tps546_config(const DeviceConfig *board, const m45_co
     config.TPS546_INIT_SYNC_CONFIG = power->tps_phases > 1 ? 0xD0 : 0x10;
     memcpy(config.compensation, power->tps_compensation, sizeof(config.compensation));
     config.require_relative_limits = board->power_profile != NULL;
+    config.use_control_pin = board->asic_enable;
     return config;
 }
 
 static esp_err_t asic_reset_level(int level)
 {
-    ESP_RETURN_ON_ERROR(gpio_reset_pin(ASIC_RESET_GPIO), TAG, "reset pin reset failed");
-    ESP_RETURN_ON_ERROR(gpio_set_direction(ASIC_RESET_GPIO, GPIO_MODE_OUTPUT), TAG,
-                        "reset pin direction failed");
-    ESP_RETURN_ON_ERROR(gpio_set_level(ASIC_RESET_GPIO, level), TAG, "reset pin set failed");
-    return ESP_OK;
+    const gpio_config_t reset = {
+        .pin_bit_mask = 1ULL << ASIC_RESET_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    ESP_RETURN_ON_ERROR(gpio_set_level(ASIC_RESET_GPIO, level), TAG, "reset pin latch failed");
+    return gpio_config(&reset);
 }
 
 static esp_err_t asic_reset_pulse(void)
@@ -894,6 +897,14 @@ static void update_power_average(const TPS546_StatusSnapshot *raw, TPS546_Status
 }
 
 
+static esp_err_t turn_off_tps546(const DeviceConfig *board)
+{
+    // The Color boards can stop conversion via GPIO even if PMBus is unresponsive.
+    const esp_err_t gpio_err = board->asic_enable ? m45_asic_power_gpio_disable(board) : ESP_OK;
+    const esp_err_t pmbus_err = g_tps546_ready ? TPS546_set_vout(0.0f) : ESP_OK;
+    return gpio_err != ESP_OK ? gpio_err : pmbus_err;
+}
+
 static esp_err_t shutdown_regulator(GlobalState *state, const char *reason)
 {
     const bool legacy = state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260;
@@ -912,19 +923,21 @@ static esp_err_t shutdown_regulator(GlobalState *state, const char *reason)
     }
 
     if (legacy) {
-        const esp_err_t disable_err = m45_legacy_power_disable(&state->DEVICE_CONFIG);
+        const esp_err_t disable_err = m45_asic_power_gpio_disable(&state->DEVICE_CONFIG);
         record_asic_power_off();
         bitaxe_fan_force_max_if_allowed(state, reason);
         return disable_err != ESP_OK ? disable_err : reset_err;
     }
+    if (state->DEVICE_CONFIG.asic_enable) {
+        const esp_err_t err = turn_off_tps546(&state->DEVICE_CONFIG);
+        record_asic_power_off();
+        bitaxe_fan_force_max_if_allowed(state, reason);
+        return err != ESP_OK ? err : reset_err;
+    }
     // Stop the ASIC before any I2C access, which can wait for bus retries.
     bitaxe_fan_force_max_if_allowed(state, reason);
 
-    if (!g_tps546_ready) {
-        record_asic_power_off();
-        return ESP_OK;
-    }
-    const esp_err_t err = TPS546_set_vout(0.0f);
+    const esp_err_t err = turn_off_tps546(&state->DEVICE_CONFIG);
     record_asic_power_off();
     return err;
 }
@@ -2360,12 +2373,11 @@ void bitaxe_gamma602_init_state(GlobalState *state)
 esp_err_t bitaxe_gamma602_prepare_io(void)
 {
     const DeviceConfig *board = m45_config_board_profile();
+    ESP_RETURN_ON_FALSE(board != NULL, ESP_ERR_INVALID_ARG, TAG, "board profile unavailable");
     ESP_RETURN_ON_ERROR(asic_reset_level(0), TAG, "ASIC reset hold failed");
-    if (board != NULL && board->power == M45_POWER_DS4432U_INA260) {
-        ESP_RETURN_ON_ERROR(m45_legacy_power_prepare(board), TAG, "legacy power setup failed");
-    }
+    ESP_RETURN_ON_ERROR(m45_asic_power_gpio_prepare(board), TAG, "ASIC power GPIO setup failed");
     if (!g_i2c_ready) {
-        ESP_RETURN_ON_ERROR(i2c_bitaxe_init(), TAG, "I2C init failed");
+        ESP_RETURN_ON_ERROR(i2c_bitaxe_init(board->pinout), TAG, "I2C init failed");
         g_i2c_ready = true;
     }
     set_hw_status("reset held");
@@ -2451,19 +2463,29 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         }
         ret = m45_legacy_power_set_voltage(volts);
         if (ret == ESP_OK) {
-            ret = m45_legacy_power_enable(board);
+            ret = m45_asic_power_gpio_enable(board);
         }
         if (ret != ESP_OK) {
             return shutdown_and_return(state, "legacy ASIC voltage or enable failed", ret);
         }
-    } else if ((ret = TPS546_set_vout(volts * board->family.voltage_domains)) != ESP_OK) {
-        if (ret == ESP_ERR_INVALID_STATE) {
-            TPS546_StatusSnapshot snapshot;
-            (void)TPS546_snapshot_status(&snapshot);
-            return fail_regulator_safety(state, &snapshot,
-                                         "TPS546 output command did not latch ON");
+    } else {
+        if (board->asic_enable) {
+            ret = m45_asic_power_gpio_enable(board);
+            if (ret != ESP_OK) {
+                return shutdown_and_return(state, "TPS546 power enable failed", ret);
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
         }
-        return shutdown_and_return(state, "TPS546 set voltage failed", ret);
+        ret = TPS546_set_vout(volts * board->family.voltage_domains);
+        if (ret != ESP_OK) {
+            if (ret == ESP_ERR_INVALID_STATE) {
+                TPS546_StatusSnapshot snapshot;
+                (void)TPS546_snapshot_status(&snapshot);
+                return fail_regulator_safety(state, &snapshot,
+                                             "TPS546 output command did not latch ON");
+            }
+            return shutdown_and_return(state, "TPS546 set voltage failed", ret);
+        }
     }
     g_commanded_voltage_mv = voltage_mv;
     g_regulator_enabled = true;
@@ -2476,23 +2498,31 @@ static esp_err_t initialize_hardware_unlocked(GlobalState *state)
         return shutdown_and_return(state, "power monitor start failed", ret);
     }
 
-    set_hw_status("asic reset");
-    ret = asic_reset_pulse();
-    if (ret != ESP_OK) {
-        return shutdown_and_return(state, "ASIC reset failed", ret);
+    for (unsigned attempt = 0; attempt < board->family.asic.init_attempts; ++attempt) {
+        set_hw_status("asic reset");
+        ret = asic_reset_pulse();
+        if (ret != ESP_OK) {
+            return shutdown_and_return(state, "ASIC reset failed", ret);
+        }
+        set_hw_status("serial init");
+        ret = SERIAL_init();
+        if (ret != ESP_OK) {
+            return shutdown_and_return(state, "ASIC serial init failed", ret);
+        }
+        SERIAL_clear_buffer();
+        set_hw_status("asic detect");
+        g_chip_count = state->asic_driver->init(state);
+        if (g_chip_count != 0) {
+            break;
+        }
+        if (attempt + 1 < board->family.asic.init_attempts) {
+            bitaxe_gamma602_log_read_retry(state, "Resetting ASIC chain for another initialization attempt");
+            ret = wait_for_regulator_after_enable(state, volts);
+            if (ret != ESP_OK) {
+                return ret;
+            }
+        }
     }
-
-    set_hw_status("serial init");
-    ret = SERIAL_init();
-    if (ret != ESP_OK) {
-        return shutdown_and_return(state, "ASIC serial init failed", ret);
-    }
-    // Discard nonce/partial response bytes left over from the previous run
-    // before sending the chip-ID request at the startup baud.
-    SERIAL_clear_buffer();
-
-    set_hw_status("asic detect");
-    g_chip_count = state->asic_driver->init(state);
     if (g_chip_count == 0) {
         return shutdown_and_return(state, state->asic_driver->chain_failure, ESP_FAIL);
     }
@@ -2663,12 +2693,12 @@ esp_err_t bitaxe_gamma602_set_asic_power(GlobalState *state, bool enabled, bool 
     }
 
     if (state->DEVICE_CONFIG.power == M45_POWER_DS4432U_INA260) {
-        const esp_err_t disable_err = m45_legacy_power_disable(&state->DEVICE_CONFIG);
+        const esp_err_t disable_err = m45_asic_power_gpio_disable(&state->DEVICE_CONFIG);
         if (err == ESP_OK) {
             err = disable_err;
         }
-    } else if (g_tps546_ready) {
-        const esp_err_t vout_err = TPS546_set_vout(0.0f);
+    } else {
+        const esp_err_t vout_err = turn_off_tps546(&state->DEVICE_CONFIG);
         if (vout_err != ESP_OK) {
             ESP_LOGW(TAG, "failed to turn TPS546 output off manually: %s",
                      esp_err_to_name(vout_err));

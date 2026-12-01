@@ -5,7 +5,6 @@
 
 #include <math.h>
 
-#include "driver/gpio.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
@@ -41,20 +40,6 @@ bool m45_legacy_power_dac_code(float volts, uint8_t *code)
     }
     *code = (uint8_t)change | (volts < 1.451f ? 0x80 : 0);
     return true;
-}
-
-esp_err_t m45_legacy_power_prepare(const DeviceConfig *board)
-{
-    if (board->plug_sense) {
-        ESP_RETURN_ON_ERROR(gpio_set_direction(CONFIG_GPIO_PLUG_SENSE, GPIO_MODE_INPUT),
-                            TAG, "plug sense setup failed");
-    }
-    if (!board->asic_enable && !board->plug_sense) {
-        return ESP_OK;
-    }
-    ESP_RETURN_ON_ERROR(gpio_set_level(CONFIG_GPIO_ASIC_ENABLE, !board->asic_enable_active_high),
-                        TAG, "regulator enable latch setup failed");
-    return gpio_set_direction(CONFIG_GPIO_ASIC_ENABLE, GPIO_MODE_OUTPUT);
 }
 
 static esp_err_t ina_read_u16(uint8_t reg, uint16_t *value)
@@ -146,25 +131,4 @@ esp_err_t m45_legacy_power_set_voltage(float volts)
     ESP_RETURN_ON_ERROR(i2c_bitaxe_register_read(dac, DS4432U_OUTPUT0, &readback, 1),
                         TAG, "DS4432U voltage readback failed");
     return readback == code ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
-}
-
-esp_err_t m45_legacy_power_enable(const DeviceConfig *board)
-{
-    if (!board->asic_enable) {
-        if (!board->plug_sense) {
-            return ESP_OK;
-        }
-        if (gpio_get_level(CONFIG_GPIO_PLUG_SENSE) == 0) {
-            return ESP_ERR_INVALID_STATE;
-        }
-    }
-    return gpio_set_level(CONFIG_GPIO_ASIC_ENABLE, board->asic_enable_active_high);
-}
-
-esp_err_t m45_legacy_power_disable(const DeviceConfig *board)
-{
-    if (!board->asic_enable) {
-        return ESP_OK;
-    }
-    return gpio_set_level(CONFIG_GPIO_ASIC_ENABLE, !board->asic_enable_active_high);
 }

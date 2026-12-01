@@ -40,6 +40,9 @@ int _next_power_of_two(int num);
 int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response_length,
                       void (*request_read)(void *),
                       void (*read_event)(void *, bool), void *context);
+int count_asic_chips_with_alias(uint16_t asic_count, uint16_t chip_id, uint16_t chip_id_alias,
+                               int chip_id_response_length, void (*request_read)(void *),
+                               void (*read_event)(void *, bool), void *context);
 esp_err_t receive_work(uint8_t *buffer, int buffer_size, uint64_t *out_timestamp_us);
 void get_difficulty_mask(double difficulty, uint8_t *job_difficulty_mask);
 double calculate_bm_timeout_ms(float frequency_mhz, size_t asic_count, size_t small_cores,

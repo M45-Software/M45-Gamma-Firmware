@@ -7,9 +7,10 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='m45-legacy-power-') as directory:
     out = pathlib.Path(directory)
-    driver = ROOT / 'main/m45_legacy_power.c'
+    driver = (ROOT / 'main/m45_legacy_power.c').read_text()
+    driver += '\n' + (ROOT / 'main/m45_asic_power_gpio.c').read_text()
     (out / 'driver.inc').write_text(''.join(
-        line for line in driver.read_text().splitlines(keepends=True)
+        line for line in driver.splitlines(keepends=True)
         if not line.startswith('#include "')
     ))
     hardware = (ROOT / 'main/bitaxe_hw.c').read_text()

@@ -1192,14 +1192,14 @@ static void assigned_hashrate_snapshot(double *effective_ghs, double *nominal_gh
     taskEXIT_CRITICAL(&g_hashrate_mux);
 }
 
-static double hash_counter_to_ghs(uint64_t duration_us, uint32_t counter)
+static double hash_counter_to_ghs(uint64_t duration_us, uint32_t counter, unsigned multiplier)
 {
     if (duration_us == 0) {
         return 0.0;
     }
     const double seconds = (double)duration_us / 1000000.0;
     const double hashrate_ghs =
-        ((double)counter * HASH_COUNTER_LSB) / seconds / 1000000000.0;
+        ((double)counter * HASH_COUNTER_LSB * multiplier) / seconds / 1000000000.0;
     return isfinite(hashrate_ghs) && hashrate_ghs >= 0.0 &&
                    hashrate_ghs <= HASHRATE_SANITY_MAX_GHS
                ? hashrate_ghs
@@ -1207,14 +1207,15 @@ static double hash_counter_to_ghs(uint64_t duration_us, uint32_t counter)
 }
 
 static void update_asic_hash_counter(asic_hash_counter_t *counter, uint32_t value,
-                                     uint64_t timestamp_us)
+                                     uint64_t timestamp_us, unsigned multiplier)
 {
     if (counter == NULL) {
         return;
     }
     if (counter->timestamp_us != 0 && timestamp_us > counter->timestamp_us) {
         counter->hashrate_ghs =
-            hash_counter_to_ghs(timestamp_us - counter->timestamp_us, value - counter->value);
+            hash_counter_to_ghs(timestamp_us - counter->timestamp_us, value - counter->value,
+                                multiplier);
         counter->valid = true;
     }
     counter->value = value;
@@ -1293,15 +1294,15 @@ static void record_asic_register_read(register_type_t register_type, uint8_t asi
             }
         }
     } else if (register_type == REGISTER_TOTAL_COUNT) {
-        update_asic_hash_counter(&g_asic_total_counters[asic_nr], value, timestamp_us);
+        update_asic_hash_counter(&g_asic_total_counters[asic_nr], value, timestamp_us, 1);
         update_asic_hashrate_totals_locked(timestamp_us);
     } else if (register_type == REGISTER_ERROR_COUNT) {
-        update_asic_hash_counter(&g_asic_error_counters[asic_nr], value, timestamp_us);
+        update_asic_hash_counter(&g_asic_error_counters[asic_nr], value, timestamp_us, 1);
         update_asic_hashrate_totals_locked(timestamp_us);
     } else {
         update_asic_hash_counter(
             &g_asic_domain_counters[(asic_nr * ASIC_HASH_DOMAIN_COUNT) + domain_index], value,
-            timestamp_us);
+            timestamp_us, g_state->DEVICE_CONFIG.family.asic.domain_hashrate_multiplier);
     }
     taskEXIT_CRITICAL(&g_asic_hashrate_mux);
 }

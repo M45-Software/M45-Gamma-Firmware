@@ -10,8 +10,8 @@
 #include "../main/tps546.c"
 static int failures;
 static unsigned reads, writes, first_events, recovered_events;
-static uint8_t failed_command, operation, regulator_mode;
-static bool ignore_mode_write;
+static uint8_t failed_command, operation, regulator_mode, on_off_config;
+static bool ignore_mode_write, ignore_control_write;
 static unsigned compensation_writes;
 static int64_t now_us;
 const char *esp_err_to_name(esp_err_t e) { (void)e; return "ESP_ERR_TIMEOUT"; }
@@ -30,6 +30,7 @@ esp_err_t i2c_bitaxe_register_read(i2c_master_dev_handle_t h, uint8_t command, u
     memset(data,0,len);
     if (command==PMBUS_OPERATION) data[0]=operation;
     if (command==PMBUS_VOUT_MODE) data[0]=regulator_mode;
+    if (command==PMBUS_ON_OFF_CONFIG) data[0]=on_off_config;
     if (command==PMBUS_IC_DEVICE_ID) { data[0]=6; memcpy(data+1,DEVICE_ID_TPS546D24A,6); }
     return ESP_OK;
 }
@@ -40,6 +41,7 @@ esp_err_t i2c_bitaxe_register_write_byte(i2c_master_dev_handle_t h,uint8_t comma
         regulator_mode = value;
     }
     if (command == PMBUS_OPERATION && value == OPERATION_OFF) operation = value;
+    if (command == PMBUS_ON_OFF_CONFIG && !ignore_control_write) on_off_config = value;
     writes++; return ESP_OK;
 }
 esp_err_t i2c_bitaxe_register_write_bytes(i2c_master_dev_handle_t h, const uint8_t *data, size_t len) {
@@ -58,6 +60,7 @@ void TPS546_format_snapshot(const TPS546_StatusSnapshot *s,char *dst,size_t size
 static void reset(uint8_t command,int count) {
     failed_command=command;failures=count;reads=writes=first_events=recovered_events=0;now_us=0;operation=OPERATION_ON;
     regulator_mode=0x17; ignore_mode_write=false; compensation_writes=0;
+    on_off_config=0; ignore_control_write=false;
     s_config=(TPS546_CONFIG){.TPS546_INIT_VOUT_MIN=.7f,.TPS546_INIT_VOUT_MAX=1.4f};
     s_vout_mode_valid=true;s_vout_exponent=-9;
     TPS546_set_read_event_callback(read_event,&reads);
@@ -87,5 +90,11 @@ int main(void) {
     assert(regulator_mode==0x97 && s_vout_exponent==-9 && compensation_writes==1);
     reset(0,0); ignore_mode_write=true;
     assert(TPS546_init(stack)==ESP_ERR_INVALID_RESPONSE && operation==OPERATION_OFF && compensation_writes==0);
+    TPS546_CONFIG color_stack = stack;
+    color_stack.use_control_pin = true;
+    reset(0,0);
+    assert(TPS546_init(color_stack)==ESP_OK && on_off_config==0x1F);
+    reset(0,0); ignore_control_write=true;
+    assert(TPS546_init(color_stack)==ESP_ERR_INVALID_RESPONSE && operation==OPERATION_OFF && compensation_writes==0);
     puts("TPS readback/startup retries preserve single writes, deadlines, and diagnostic events.");
 }

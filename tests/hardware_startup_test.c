@@ -30,7 +30,11 @@ typedef unsigned TickType_t;
 
 typedef struct GlobalState GlobalState;
 enum { M45_POWER_TPS546, M45_POWER_DS4432U_INA260 };
-typedef struct { unsigned power; struct { unsigned voltage_domains; } family; } DeviceConfig;
+typedef struct {
+    unsigned power;
+    bool asic_enable;
+    struct { unsigned voltage_domains; struct { unsigned init_attempts; } asic; } family;
+} DeviceConfig;
 typedef struct {
     uint8_t (*init)(GlobalState *);
     int (*set_max_baud)(void);
@@ -62,6 +66,7 @@ static uint8_t g_chip_count;
 static char status[64];
 static unsigned records, shutdowns, attempts, serial_inits, detections, baud_changes, flushes;
 static unsigned tps_inits, reset_pulses, legacy_step, legacy_disables;
+static bool color_enable, color_board;
 static unsigned pauses, resumes, locks;
 static unsigned validation_calls, safety_validation;
 static TickType_t idle_wait_ticks;
@@ -149,11 +154,21 @@ static esp_err_t m45_legacy_power_set_voltage(float volts) {
     assert(volts > 1.0f && ++legacy_step == 3 && !g_regulator_enabled);
     return ESP_OK;
 }
-static esp_err_t m45_legacy_power_enable(const DeviceConfig *board) {
+static esp_err_t m45_asic_power_gpio_enable(const DeviceConfig *board) {
+    if (board->power == M45_POWER_TPS546) {
+        assert(board->asic_enable && tps_inits == 1 && g_tps546_ready && !g_regulator_enabled);
+        color_enable = true;
+        return ESP_OK;
+    }
     assert(board->power == M45_POWER_DS4432U_INA260 && ++legacy_step == 4);
     return ESP_OK;
 }
-static esp_err_t m45_legacy_power_disable(const DeviceConfig *board) {
+static esp_err_t m45_asic_power_gpio_disable(const DeviceConfig *board) {
+    if (board->power == M45_POWER_TPS546) {
+        assert(board->asic_enable);
+        color_enable = false;
+        return ESP_OK;
+    }
     assert(board->power == M45_POWER_DS4432U_INA260);
     ++legacy_disables;
     return ESP_OK;
@@ -166,6 +181,10 @@ static uint16_t m45_config_effective_asic_voltage_mv_for_temp(const m45_config_t
 static int16_t m45_config_asic_voltage_temp_compensation_mv(const m45_config_t *c, float temp) { (void)c; (void)temp; return 0; }
 static uint16_t m45_config_effective_asic_frequency_mhz(const m45_config_t *c) { (void)c; return 525; }
 static esp_err_t TPS546_set_vout(float volts) {
+    if (color_board) {
+        assert((volts > 0) == color_enable);
+        assert(volts == 0 || fabsf(volts - 2.30f) < 0.001f);
+    }
     if (volts > 0 && off_recorded) assert(tick - off_tick >= ASIC_POWER_OFF_MIN_MS);
     return fail(TPS_SET) ? ESP_FAIL : ESP_OK;
 }
@@ -217,9 +236,11 @@ static GlobalState state;
 static void reset(enum failure kind, int count) {
     state = (GlobalState){.asic_driver = &test_driver,
                           .DEVICE_CONFIG.family.voltage_domains = 1,
+                          .DEVICE_CONFIG.family.asic.init_attempts = 1,
                           .ASIC_TASK_MODULE.active_jobs = &state, .valid_jobs = &state};
     tick = off_tick = 0; g_regulator_enabled = g_tps546_ready = off_recorded = false;
     g_legacy_power_ready = false; legacy_step = legacy_disables = 0;
+    color_enable = color_board = false;
     work_paused = false;
     g_chip_count = g_commanded_voltage_mv = 0;
     records = shutdowns = attempts = serial_inits = detections = baud_changes = flushes = 0;
@@ -319,6 +340,17 @@ int main(void) {
     assert(bitaxe_gamma602_set_asic_power(&state, true, true) == ESP_FAIL);
     assert(legacy_step == 2 && tps_inits == 0 && detections == 0 && state.SYSTEM_MODULE.hardware_fault);
     assert(!g_regulator_enabled && strstr(state.SYSTEM_MODULE.hardware_fault_msg, "INA260 supply check"));
+
+    reset(NO_CHIP, 2);
+    color_board = true;
+    state.DEVICE_CONFIG.asic_enable = true;
+    state.DEVICE_CONFIG.family.voltage_domains = 2;
+    state.DEVICE_CONFIG.family.asic.init_attempts = 3;
+    assert(bitaxe_gamma602_set_asic_power(&state, true, true) == ESP_OK);
+    assert(tps_inits == 1 && reset_pulses == 3 && detections == 3 && validation_calls == 4);
+    assert(state.ASIC_initalized && g_regulator_enabled && color_enable);
+    assert(bitaxe_gamma602_set_asic_power(&state, false, true) == ESP_OK);
+    assert(!color_enable && !g_regulator_enabled);
 
     puts("Hardware startup/error lifecycle tests passed");
 }

@@ -6,10 +6,11 @@
 
 #include "driver/i2c_master.h"
 #include "esp_err.h"
+#include "m45_board_profile.h"
 
 #define I2C_BUS_SPEED_HZ 400000
 
-esp_err_t i2c_bitaxe_init(void);
+esp_err_t i2c_bitaxe_init(m45_board_pinout_t pinout);
 esp_err_t i2c_bitaxe_add_device(uint8_t device_address, i2c_master_dev_handle_t *dev_handle,
                                 const char *device_tag);
 esp_err_t i2c_bitaxe_get_master_bus_handle(i2c_master_bus_handle_t *dev_handle);

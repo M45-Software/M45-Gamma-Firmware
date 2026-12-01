@@ -60,14 +60,14 @@ static bool validate_preamble(const uint8_t *buffer)
     return received_preamble == BITMAIN_RESPONSE_PREAMBLE;
 }
 
-int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response_length,
-                      void (*request_read)(void *),
-                      void (*read_event)(void *, bool), void *context)
+int count_asic_chips_with_alias(uint16_t asic_count, uint16_t chip_id, uint16_t chip_id_alias,
+                               int chip_id_response_length, void (*request_read)(void *),
+                               void (*read_event)(void *, bool), void *context)
 {
     if (asic_count == 0) {
         return 0;
     }
-    if (chip_id_response_length <= 0 ||
+    if (chip_id_response_length < 7 ||
         chip_id_response_length > BITMAIN_MAX_CHIP_ID_RESPONSE_BYTES) {
         ESP_LOGE(TAG, "invalid CHIP_ID response length %d", chip_id_response_length);
         return 0;
@@ -100,7 +100,8 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
         bool valid = received == chip_id_response_length;
         if (valid) {
             const uint16_t received_chip_id = ((uint16_t)buffer[2] << 8) | buffer[3];
-            valid = validate_preamble(buffer) && received_chip_id == chip_id &&
+            valid = validate_preamble(buffer) &&
+                    (received_chip_id == chip_id || received_chip_id == chip_id_alias) &&
                     crc5(buffer + 2, (size_t)received - 2U) == 0;
         }
         if (valid) {
@@ -141,6 +142,14 @@ int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response
         read_event(context, true);
     }
     return chip_counter;
+}
+
+int count_asic_chips(uint16_t asic_count, uint16_t chip_id, int chip_id_response_length,
+                     void (*request_read)(void *),
+                     void (*read_event)(void *, bool), void *context)
+{
+    return count_asic_chips_with_alias(asic_count, chip_id, chip_id, chip_id_response_length,
+                                      request_read, read_event, context);
 }
 
 esp_err_t receive_work(uint8_t *buffer, int buffer_size, uint64_t *out_timestamp_us)

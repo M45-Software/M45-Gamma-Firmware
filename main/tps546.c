@@ -63,6 +63,7 @@
 
 #define ON_OFF_CONFIG_PU       0x10
 #define ON_OFF_CONFIG_CMD      0x08
+#define ON_OFF_CONFIG_CONTROL  0x04
 #define ON_OFF_CONFIG_POLARITY 0x02
 #define ON_OFF_CONFIG_DELAY    0x01
 
@@ -348,8 +349,17 @@ static esp_err_t write_boot_config(void)
              s_config.TPS546_INIT_IOUT_OC_WARN_LIMIT, s_config.TPS546_INIT_IOUT_OC_FAULT_LIMIT,
              TPS546_TON_RISE_MS);
 
-    ESP_RETURN_ON_ERROR(tps_write_byte(PMBUS_ON_OFF_CONFIG, TPS546_ON_OFF_CONFIG_VALUE), TAG,
+    const uint8_t on_off_config = TPS546_ON_OFF_CONFIG_VALUE |
+        (s_config.use_control_pin ? ON_OFF_CONFIG_CONTROL : 0);
+    ESP_RETURN_ON_ERROR(tps_write_byte(PMBUS_ON_OFF_CONFIG, on_off_config), TAG,
                         "write ON_OFF_CONFIG failed");
+    if (s_config.use_control_pin) {
+        uint8_t confirmed;
+        ESP_RETURN_ON_ERROR(tps_read_byte_with_retry(PMBUS_ON_OFF_CONFIG, &confirmed),
+                            TAG, "read ON_OFF_CONFIG failed");
+        ESP_RETURN_ON_FALSE(confirmed == on_off_config, ESP_ERR_INVALID_RESPONSE,
+                            TAG, "TPS546 CONTROL pin setting did not latch");
+    }
     ESP_RETURN_ON_ERROR(tps_write_word(PMBUS_STACK_CONFIG, s_config.TPS546_INIT_STACK_CONFIG),
                         TAG, "write STACK_CONFIG failed");
     ESP_RETURN_ON_ERROR(tps_write_byte(PMBUS_SYNC_CONFIG, s_config.TPS546_INIT_SYNC_CONFIG),

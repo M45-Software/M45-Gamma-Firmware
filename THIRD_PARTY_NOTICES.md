@@ -25,6 +25,9 @@ Hardware/protocol details used from this upstream project:
 - BM1397 initialization, PLL programming, midstate job format, result decoding,
   and register telemetry. The adaptation is in `main/bm1397.c` and
   `main/stratum_minimal.c`.
+- BM1372/BM1373 discovery aliases, initialization registers, UART speed,
+  address encodings, and clock presets from ESP-Miner v2.15.4. The adaptation
+  shares the ASIC wire-format implementation in `main/bm136x.c`.
 - DS4432U feedback-network constants, regulator-enable and barrel-detect wiring,
   and the core ADC channel. The adaptation is in `main/m45_legacy_power.c`.
   INA260 register units and identity values are from the
@@ -36,6 +39,10 @@ Hardware/protocol details used from this upstream project:
   [EMC2103 datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/20005250.pdf)
   [EMC2302 datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/EMC2301-2-3-5-Data-Sheet-DS20006532A.pdf)
   [TMP1075 datasheet](https://www.ti.com/lit/ds/symlink/tmp1075.pdf).
+- Bitaxe Color I2C and ST7789 wiring and panel orientation from
+  `main/device_pins.c` and `main/display.c` in the pinned release.
+  [Naja Duo schematic](https://github.com/bitaxeorg/naja-duo/blob/master/BitaxeNajaDuo.kicad_sch)
+  [Gamma Hex schematic](https://github.com/bitaxeorg/BitaxeGammaHex/blob/main/BitaxeGammaHex.kicad_sch).
 
 Local firmware behavior, Stratum protocol handling, Bitcoin job construction,
 hashing utilities, app state, TPS546 PMBus control, OLED, Wi-Fi, HTTP, and

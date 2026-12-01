@@ -27,4 +27,5 @@ typedef struct {
 const m45_asic_driver_t *m45_asic_driver_for(m45_asic_model_t model);
 
 extern const m45_asic_driver_t m45_bm136x_driver;
+extern const m45_asic_driver_t m45_bm1373_driver;
 extern const m45_asic_driver_t m45_bm1397_driver;

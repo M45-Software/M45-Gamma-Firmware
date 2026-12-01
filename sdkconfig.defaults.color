@@ -1,0 +1,2 @@
+# The Color I2C bus uses the ESP32-S3 UART0 pins.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

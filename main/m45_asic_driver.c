@@ -25,6 +25,8 @@ const m45_asic_driver_t *m45_asic_driver_for(m45_asic_model_t model)
         return &m45_bm136x_driver;
     case M45_ASIC_BM1370:
         return &bm1370_driver;
+    case M45_ASIC_BM1373:
+        return &m45_bm1373_driver;
     default:
         return NULL;
     }

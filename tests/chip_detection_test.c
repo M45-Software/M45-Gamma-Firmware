@@ -14,7 +14,7 @@
 #include "../main/bitmain_asic.c"
 
 enum response_mode { BAD_PREAMBLE, BAD_ID, BAD_CRC, NOISE_THEN_CHIP, VALID, TWO_CHIPS, SILENT,
-                     FIRST_CHIP_ONLY, DELAYED_SECOND_CHIP };
+                     FIRST_CHIP_ONLY, DELAYED_SECOND_CHIP, BM1372_AND_BM1373 };
 static enum response_mode mode;
 static unsigned reads, queries, first_events, recovered_events;
 static int64_t now_us, start_us;
@@ -34,13 +34,13 @@ uint8_t crc5(const uint8_t *data, size_t len)
 
 int16_t SERIAL_rx(uint8_t *buffer, uint16_t size, uint16_t timeout_ms)
 {
-    assert(size == 11);
+    assert(size == (mode == BM1372_AND_BM1373 ? 9 : 11));
     assert(now_us - start_us < 5000000);
     assert(timeout_ms <= 1000);
     assert(timeout_ms <= (5000000 - (now_us - start_us) + 999) / 1000);
     assert(++reads <= 16); // Old malformed-packet loop would never finish.
     if (mode == SILENT || (mode == FIRST_CHIP_ONLY && reads > 1) ||
-        (mode == TWO_CHIPS && reads > 2) ||
+        ((mode == TWO_CHIPS || mode == BM1372_AND_BM1373) && reads > 2) ||
         (mode == DELAYED_SECOND_CHIP && (reads == 2 || reads > 3))) {
         now_us += (int64_t)timeout_ms * 1000;
         return 0;
@@ -55,6 +55,8 @@ int16_t SERIAL_rx(uint8_t *buffer, uint16_t size, uint16_t timeout_ms)
         buffer[0] = 0;
     } else if (mode == BAD_ID) {
         buffer[3] = 0x68;
+    } else if (mode == BM1372_AND_BM1373) {
+        buffer[3] = reads == 1 ? 0x72 : 0x73;
     }
     return (int16_t)size;
 }
@@ -100,8 +102,12 @@ int main(void)
     reset(VALID);
     assert(detect(0, 11) == 0);
     assert(detect(1, 0) == 0);
+    assert(detect(1, 6) == 0);
     assert(detect(1, 17) == 0);
     assert(reads == 0);
+    reset(BM1372_AND_BM1373);
+    assert(count_asic_chips_with_alias(2, 0x1372, 0x1373, 9, request_read, read_event, &reads) == 2);
+    assert(reads == 3 && queries == 1 && first_events == 0);
     puts("ASIC five-second read-only discovery and noisy UART retry tests passed.");
     return 0;
 }

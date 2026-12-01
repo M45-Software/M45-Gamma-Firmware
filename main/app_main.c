@@ -68,7 +68,7 @@ void app_main(void)
             ESP_LOGE(TAG, "early boot fan max failed: %s", esp_err_to_name(ret));
         }
     } else if (profile != NULL && profile->pinout == M45_PINOUT_ORIGINAL) {
-        have_display_bus = i2c_bitaxe_init() == ESP_OK;
+        have_display_bus = i2c_bitaxe_init(profile->pinout) == ESP_OK;
     }
 
     ret = m45_backup_pools_load();
@@ -102,9 +102,9 @@ void app_main(void)
     }
 
     if (have_display_bus) {
-        ret = m45_oled_init();
+        ret = m45_oled_init(profile);
         if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "OLED unavailable: %s", esp_err_to_name(ret));
+            ESP_LOGW(TAG, "display unavailable: %s", esp_err_to_name(ret));
         } else {
             const m45_oled_recovery_action_t recovery = m45_oled_recovery_action();
             if (recovery == M45_OLED_RECOVERY_FACTORY_RESET) {

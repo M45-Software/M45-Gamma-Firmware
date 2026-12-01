@@ -65,6 +65,7 @@ typedef struct {
     uint8_t TPS546_INIT_SYNC_CONFIG;
     uint8_t compensation[5];
     bool require_relative_limits;
+    bool use_control_pin;
 } TPS546_CONFIG;
 
 #define TPS546_STATUS_VOUT    0x8000

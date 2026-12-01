@@ -42,6 +42,8 @@ typedef struct {
     const uint16_t *clock_presets_mhz;
     uint8_t clock_preset_count;
     uint8_t hash_domains;
+    uint8_t init_attempts;
+    uint8_t domain_hashrate_multiplier;
 } AsicConfig;
 
 typedef struct {

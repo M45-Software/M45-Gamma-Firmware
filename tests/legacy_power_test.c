@@ -26,6 +26,7 @@ typedef struct { int unit_id, chan, atten, bitwidth; } adc_cali_curve_fitting_co
 static const char dac_device, monitor_device, adc_device;
 static unsigned gpio_writes;
 static bool latch, output, plug_input, plug_present;
+static bool active_high;
 static bool bad_readback, bad_adc, bad_id, bad_calibration;
 static unsigned bad_ina_reads;
 static uint8_t dac_written;
@@ -42,7 +43,7 @@ static esp_err_t gpio_set_level(int pin, bool level)
 static esp_err_t gpio_set_direction(int pin, int mode)
 {
     if (pin == CONFIG_GPIO_ASIC_ENABLE) {
-        assert(mode == GPIO_MODE_OUTPUT && latch && gpio_writes != 0);
+        assert(mode == GPIO_MODE_OUTPUT && latch != active_high && gpio_writes != 0);
         output = true;
     } else {
         assert(pin == CONFIG_GPIO_PLUG_SENSE && mode == GPIO_MODE_INPUT);
@@ -172,14 +173,19 @@ int main(void)
 {
     const DeviceConfig *switched = m45_board_profile_find("201");
     const DeviceConfig *barrel = m45_board_profile_find("204");
-    assert(m45_legacy_power_prepare(switched) == ESP_OK && latch && output);
-    assert(m45_legacy_power_enable(switched) == ESP_OK && !latch);
-    assert(m45_legacy_power_disable(switched) == ESP_OK && latch);
-    assert(m45_legacy_power_prepare(barrel) == ESP_OK && latch && plug_input);
-    assert(m45_legacy_power_enable(barrel) == ESP_ERR_INVALID_STATE && latch);
+    assert(m45_asic_power_gpio_prepare(switched) == ESP_OK && latch && output);
+    assert(m45_asic_power_gpio_enable(switched) == ESP_OK && !latch);
+    assert(m45_asic_power_gpio_disable(switched) == ESP_OK && latch);
+    assert(m45_asic_power_gpio_prepare(barrel) == ESP_OK && latch && plug_input);
+    assert(m45_asic_power_gpio_enable(barrel) == ESP_ERR_INVALID_STATE && latch);
     plug_present = true;
-    assert(m45_legacy_power_enable(barrel) == ESP_OK && !latch);
-    assert(m45_legacy_power_disable(barrel) == ESP_OK && !latch);
+    assert(m45_asic_power_gpio_enable(barrel) == ESP_OK && !latch);
+    assert(m45_asic_power_gpio_disable(barrel) == ESP_OK && !latch);
+    const DeviceConfig *color = m45_board_profile_find("1201");
+    active_high = true;
+    assert(m45_asic_power_gpio_prepare(color) == ESP_OK && !latch);
+    assert(m45_asic_power_gpio_enable(color) == ESP_OK && latch);
+    assert(m45_asic_power_gpio_disable(color) == ESP_OK && !latch);
 
     bad_id = true;
     assert(m45_legacy_power_init() == ESP_ERR_INVALID_RESPONSE);

@@ -26,6 +26,8 @@ static uint8_t expected_chips;
 static bool chip_present;
 static unsigned delay_ms;
 static bm_job *freed_job;
+static unsigned fast_baud, flushes;
+static unsigned failed_reg_writes;
 
 int SERIAL_send(uint8_t *data, int len, bool debug)
 {
@@ -33,6 +35,10 @@ int SERIAL_send(uint8_t *data, int len, bool debug)
     assert(data[0] == 0x55 && data[1] == 0xAA);
     memcpy(requests[writes], data, len);
     lengths[writes++] = len;
+    if (failed_reg_writes > 0 && data[2] == 0x51 && data[5] == 0x08) {
+        --failed_reg_writes;
+        return len - 1;
+    }
     return len;
 }
 
@@ -46,6 +52,28 @@ int count_asic_chips(uint16_t chips, uint16_t chip_id, int length,
     assert(lengths[writes - 1] == sizeof(expected_query));
     assert(memcmp(requests[writes - 1], expected_query, sizeof(expected_query)) == 0);
     return chip_present ? chips : 0;
+}
+
+int count_asic_chips_with_alias(uint16_t chips, uint16_t chip_id, uint16_t alias, int length,
+                               void (*query)(void *), void (*event)(void *, bool), void *context)
+{
+    (void)event;
+    assert(chips == 2 && chip_id == 0x1372 && alias == 0x1373 && length == 9);
+    query(context);
+    return chip_present ? chips : 0;
+}
+
+esp_err_t SERIAL_set_baud(int baud)
+{
+    assert(baud == 3000000 && requests[writes - 1][5] == 0x28);
+    fast_baud = (unsigned)baud;
+    return ESP_OK;
+}
+
+void SERIAL_clear_buffer(void)
+{
+    assert(fast_baud == 3000000);
+    ++flushes;
 }
 
 esp_err_t receive_work(uint8_t *data, int length, uint64_t *timestamp_us)
@@ -73,7 +101,7 @@ void pll_get_parameters(float target, uint16_t min, uint16_t max, uint8_t *feedb
                         uint8_t *reference, uint8_t *divider1, uint8_t *divider2,
                         float *actual)
 {
-    assert(min == 144 && max == 235);
+    assert((min == 144 && max == 235) || (min == 160 && max == 239 && target == 327));
     *feedback = 192;
     *reference = 2;
     *divider1 = 4;
@@ -107,6 +135,53 @@ static bool wrote_register(uint8_t command, uint8_t reg, uint32_t value)
         }
     }
     return false;
+}
+
+static void check_bm1373(void)
+{
+    bm_job *slots[M45_ASIC_JOB_SLOTS] = {0};
+    uint8_t valid[M45_ASIC_JOB_SLOTS] = {0};
+    GlobalState state = {
+        .DEVICE_CONFIG.family = {.asic_count = 2, .voltage_domains = 2,
+                                 .asic = {.model = M45_ASIC_BM1373, .difficulty = 256}},
+        .POWER_MANAGEMENT_MODULE.frequency_value = 327,
+        .ASIC_TASK_MODULE.active_jobs = slots,
+        .valid_jobs = valid,
+        .valid_jobs_lock = PTHREAD_MUTEX_INITIALIZER,
+    };
+    const m45_asic_driver_t *asic = &m45_bm1373_driver;
+    writes = fast_baud = flushes = 0;
+    chip_present = false;
+    assert(asic->init(&state) == 0 && writes == 1 && fast_baud == 0);
+    chip_present = true;
+    writes = 0;
+    failed_reg_writes = 3;
+    assert(asic->init(&state) == 0 && fast_baud == 3000000 && flushes == 1);
+    assert(asic->receive_result(&state) == NULL);
+    writes = delay_ms = 0;
+    assert(asic->init(&state) == 2 && flushes == 2 && state.POWER_MANAGEMENT_MODULE.actual_frequency == 327);
+    assert(requests[0][2] == 0x52 && requests[1][2] == 0x53);
+    assert(requests[2][2] == 0x40 && requests[2][4] == 0);
+    assert(requests[3][2] == 0x40 && requests[3][4] == 0x10);
+    assert(requests[8][2] == 0x41 && requests[8][4] == 0x04 && requests[8][5] == 0x58);
+    assert(wrote_register(0x51, 0xA8, 0xF00701F0));
+    assert(wrote_register(0x51, 0x3C, 0x8000805A));
+    assert(wrote_register(0x51, 0x10, 0x00001EB5));
+    assert(asic->set_max_baud() == 3000000);
+    writes = 0;
+    asic->poll_registers(2);
+    assert(writes == 6 && requests[5][2] == 0x52 && requests[5][5] == 0x8C);
+    memcpy(response, (const uint8_t[]){0xAA,0x55,0,0,0,5,0x10,0x88,0,0,0}, 11);
+    const task_result *reply = asic->receive_result(&state);
+    assert(reply && reply->asic_nr == 1 && reply->register_type == REGISTER_DOMAIN_0_COUNT);
+    bm_job job = {.starting_nonce = 1};
+    job_id = 0;
+    asic->send_work(&state, &job);
+    assert(valid[24] && requests[writes - 1][4] == 24 && requests[writes - 1][5] == 1);
+    memcpy(response, (const uint8_t[]){0xAA,0x55,1,0x30,0,0,0,0x36,0xAB,0xCD,0x80}, 11);
+    reply = asic->receive_result(&state);
+    assert(reply && reply->asic_nr == 1 && reply->job_id == 24 && reply->version_bits == (0xABCDu << 13));
+    pthread_mutex_destroy(&state.valid_jobs_lock);
 }
 
 static void check_variant(m45_asic_model_t model, uint16_t chip_id, float frequency, uint8_t chips)
@@ -196,5 +271,6 @@ int main(void)
     check_variant(M45_ASIC_BM1368, 0x1368, 490.0f, 1);
     check_variant(M45_ASIC_BM1366, 0x1366, 485.0f, 6);
     check_variant(M45_ASIC_BM1368, 0x1368, 490.0f, 6);
-    puts("BM1366/BM1368 detection, PLL, register polling, jobs, and nonce decoding passed.");
+    check_bm1373();
+    puts("BM1366, BM1368, and BM1373 discovery, setup, polling, and nonce decoding passed.");
 }
