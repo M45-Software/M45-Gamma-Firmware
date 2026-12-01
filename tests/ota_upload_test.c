@@ -18,6 +18,8 @@
 #define pdPASS 1
 #define pdMS_TO_TICKS(ms) (ms)
 #define REBOOT_TASK_STACK_BYTES 8192
+#define ESP_PARTITION_TYPE_DATA 1
+#define ESP_PARTITION_SUBTYPE_DATA_SPIFFS 0x82
 
 typedef struct {
     uint32_t magic_word;
@@ -40,17 +42,33 @@ typedef int esp_ota_handle_t;
 static uint8_t input[0xF12000];
 static const esp_partition_t slot = {.size = 0x300000};
 static size_t written, source_offset;
-static unsigned begins, aborts, boots, erases;
+static unsigned begins, aborts, boots, erases, www_lookups;
 static uint64_t now;
 static bool g_setup_ap_active, timeout_next;
+static bool g_axeos_board_identity_present, hardware_identity_matches = true;
 
 static bool request_has_bad_page_token(httpd_req_t *req) { return false; }
-static bool m45_config_hardware_identity_allowed(void) { return true; }
+static bool m45_config_hardware_identity_allowed(void) { return hardware_identity_matches; }
 static bool http_header_equals(httpd_req_t *req, const char *name, const char *value) { return false; }
 static unsigned retained_axeos_partition_count(void) { return 1; }
 static const esp_partition_t *select_ota_update_partition(bool preserve) { return &slot; }
 static const esp_partition_t *esp_ota_get_next_update_partition(void *unused) { return &slot; }
 static const esp_partition_t *esp_ota_get_running_partition(void) { return NULL; }
+static const esp_partition_t *esp_partition_find_first(int type, int subtype, const char *label)
+{
+    ++www_lookups;
+    return NULL;
+}
+static int esp_partition_erase_range(const esp_partition_t *part, size_t offset, size_t size)
+{
+    assert(0 && "unexpected SPIFFS erase");
+    return ESP_FAIL;
+}
+static int esp_partition_write(const esp_partition_t *part, size_t offset, const void *data, size_t size)
+{
+    assert(0 && "unexpected SPIFFS write");
+    return ESP_FAIL;
+}
 static int send_json_error(httpd_req_t *req, const char *status, const char *error)
 {
     req->status = (unsigned)strtoul(status, NULL, 10);
@@ -164,6 +182,16 @@ int main(void)
     assert(req.status == 413 && begins == 1 && aborts == 1 && boots == 0);
     make_app(0, "esp-miner", "v2.15.4");
     req = upload(0, 2048, 2048, true);
+    assert(req.status == 409 && req.received == 0 && begins == 0 && boots == 0);
+    assert(axeos_www_install_handler(&req) == ESP_OK && req.status == 409 && www_lookups == 0);
+    g_axeos_board_identity_present = true;
+    hardware_identity_matches = false;
+    req = upload(0, 2048, 2048, true);
+    assert(req.status == 409 && req.received == 0 && begins == 0 && boots == 0);
+    assert(axeos_www_install_handler(&req) == ESP_OK && req.status == 409 && www_lookups == 0);
+    hardware_identity_matches = true;
+    req = upload(0, 2048, 2048, true);
     assert(req.status == 200 && begins == 1 && boots == 1 && erases == 0);
-    puts("Fragmented OTA uploads preserve slot selection and reject mismatched images before erase.");
+    assert(axeos_www_install_handler(&req) == ESP_OK && www_lookups == 1);
+    puts("OTA preflight rejects mismatched firmware and missing AxeOS board settings before flash writes.");
 }

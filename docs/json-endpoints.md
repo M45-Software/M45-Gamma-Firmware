@@ -40,6 +40,7 @@ Response fields:
 | `page_token` | string | Token used by the web UI for stale-page detection. |
 | `device_name`, `version`, `build_id`, `build_time` | string | Device display name (configured name or hostname) and firmware identity. |
 | `ota_supported` | boolean | Whether an OTA partition is available. |
+| `axeos_install_available` | boolean | Whether an OTA slot and matching saved AxeOS board settings are available outside setup mode. |
 | `retained_axeos_present`, `retained_axeos_count`, `ota_preserve_axeos_possible` | mixed | Retained validated AxeOS images and whether an OTA update can keep at least one. |
 | `wifi_connected`, `ip`, `wifi_rssi_dbm` | boolean/string/number | Wi-Fi state. |
 | `hardware`, `booting`, `setup_mode`, `setup_ssid`, `setup_ip` | mixed | Hardware and setup mode state. |
@@ -484,7 +485,8 @@ image. Merged uploads are parsed only to extract their application; the
 bootloader, partition table, NVS, and other merged regions are not written.
 
 The installed application must have the ESP-IDF project name `esp-miner`.
-Uploads are limited to 16 MiB and support `X-Page-Token`.
+Uploads are limited to 16 MiB and support `X-Page-Token`. Missing or
+mismatched saved AxeOS board settings return HTTP 409 before any flash write.
 
 ```json
 {"ok":true,"rebooting":true}
@@ -496,7 +498,7 @@ Writes a legacy `www.bin` binary body to the existing `www` SPIFFS partition
 without rebooting. This endpoint is intended to run immediately before
 `POST /api/axeos/install` when installing pre-unified two-file AxeOS releases.
 It supports `X-Page-Token` and rejects files larger than the installed `www`
-partition.
+partition. The same saved AxeOS board check runs before erasing the partition.
 
 ```json
 {"ok":true}

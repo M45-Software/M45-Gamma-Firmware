@@ -54,7 +54,7 @@ let calibrationActive=false,calibrationAbort=false,asicPowerBusy=false,asicResta
 let loadedWifiSsid='',wifiSettingsTestOk=true,wifiSettingsTestKey='',wifiSettingsTesting=false;
 let currentBuildVersion='',firmwareBoard='',latestRelease=null,latestFactoryAsset=null,releaseCheckInFlight=false,releaseAutoCheckStarted=false;
 let otaSupported=false,otaBoardMatches=false,otaUploadInFlight=false,otaLeaveAction=null,otaAllowNavigation=false;
-let axeosUploadInFlight=false;
+let axeosUploadInFlight=false,axeosInstallAvailable=false;
 let axeosReturnInFlight=false;
 let swarmRefreshInFlight=false,swarmAutoScanRequested=false,swarmLastAutoScan=0;
 function showView(view){$('stats-boxes-view').classList.toggle('hidden',view!=='stats'&&view!=='overclock');
@@ -870,6 +870,7 @@ async function statusJson(){const r=await fetch('/api/status',{cache:'no-store',
 const s=await r.json().catch(()=>({error:r.status}));if(r.status===409){reloadFresh(s.page_token);throw new Error('refreshing')}
 if(!r.ok)throw new Error(s.error||r.status);if(!checkPageToken(s.page_token))throw new Error('refreshing');return s}
 function updateVersionFromStatus(s){currentBuildVersion=s.version||s.build_id||'unknown';otaSupported=s.ota_supported===true;
+axeosInstallAvailable=s.axeos_install_available===true;
 firmwareBoard=String(s.firmware_board||'602');otaBoardMatches=!s.unsupported_board;
 $('update-web-flasher').classList.toggle('hidden',firmwareBoard!=='602'||!otaBoardMatches);
 txt('update-current',currentBuildVersion);txt('update-build-id',s.build_id||'unknown');txt('update-build-time',s.build_time||'unknown');
@@ -939,13 +940,15 @@ $('ota-file').onchange=syncOtaControls;$('ota-upload').onclick=uploadSelectedOta
 function setAxeosInstallState(cls,text){const el=$('axeos-install-state');el.className=`pill ${cls||''}`.trim();el.textContent=text}
 function syncAxeosInstallControls(){const legacy=val('axeos-format')==='legacy';$('axeos-single-picker').classList.toggle('hidden',legacy);$('axeos-legacy-picker').classList.toggle('hidden',!legacy);
 const ready=legacy?$('axeos-app-file').files.length&&$('axeos-www-file').files.length:$('axeos-single-file').files.length;
-$('axeos-install').disabled=axeosUploadInFlight||!otaSupported||!ready;setAxeosInstallState(otaSupported?'warn':'bad',axeosUploadInFlight?'INSTALLING':otaSupported?'READY':'UNAVAILABLE')}
+$('axeos-install').disabled=axeosUploadInFlight||!axeosInstallAvailable||!ready;
+txt('axeos-install-summary',axeosInstallAvailable?'Install AxeOS using this board’s saved AxeOS settings.':'Use a matching AxeOS factory image over USB when the dashboard install is unavailable.');
+setAxeosInstallState(axeosInstallAvailable?'warn':'bad',axeosUploadInFlight?'INSTALLING':axeosInstallAvailable?'READY':'UNAVAILABLE')}
 function uploadAxeosFile(endpoint,file,start,span){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('POST',endpoint);xhr.setRequestHeader('X-Page-Token',PAGE_TOKEN);
 xhr.upload.onprogress=e=>{if(e.lengthComputable)$('axeos-progress').value=start+Math.round(span*e.loaded/e.total)};
 xhr.onload=()=>{let body={};try{body=JSON.parse(xhr.responseText||'{}')}catch(_){}if(xhr.status===409&&body.page_token){reloadFresh(body.page_token);reject(new Error('page reloaded'));return}
 if(xhr.status>=200&&xhr.status<300){$('axeos-progress').value=start+span;resolve(body);return}reject(new Error(body.error||xhr.statusText||`HTTP ${xhr.status}`))};
 xhr.onerror=()=>reject(new Error('upload failed'));xhr.send(file)})}
-async function installAxeos(){if(axeosUploadInFlight)return;const legacy=val('axeos-format')==='legacy';
+async function installAxeos(){if(axeosUploadInFlight||!axeosInstallAvailable)return;const legacy=val('axeos-format')==='legacy';
 const app=legacy?$('axeos-app-file').files[0]:$('axeos-single-file').files[0],www=legacy?$('axeos-www-file').files[0]:null;if(!app||(legacy&&!www))return;
 if(!confirm('Install AxeOS and reboot this miner into Bitaxe firmware?'))return;axeosUploadInFlight=true;syncAxeosInstallControls();$('axeos-progress').value=0;setStatus('axeos-install-status',legacy?'uploading www.bin...':'uploading AxeOS firmware...');
 try{if(legacy){await uploadAxeosFile('/api/axeos/www',www,0,35);setStatus('axeos-install-status','www.bin installed; uploading esp-miner.bin...')}

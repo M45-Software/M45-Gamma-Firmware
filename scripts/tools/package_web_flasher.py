@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import html
 import json
 import pathlib
@@ -16,7 +17,11 @@ ESPTOOL_JS_URL = "https://unpkg.com/esptool-js@0.7.1/bundle.js"
 NVS_START = 0x9000
 NVS_SIZE = 0x6000
 PARTITION_TABLE_OFFSET = 0x8000
+PARTITION_TABLE_SIZE = 0xC00
 PARTITION_TABLE_MAGIC = b"\xaa\x50"
+FACTORY_APP_OFFSET = 0x10000
+FLASH_SIZE = 16 * 1024 * 1024
+ESP32S3_CHIP_ID = 9
 ESP_APP_MAGIC = b"\xe9"
 ESP_APP_DESC_OFFSET = 32
 ESP_APP_DESC_MAGIC = b"\x32\x54\xcd\xab"
@@ -120,6 +125,8 @@ def validate_factory_image(path):
         magic = firmware.read(len(PARTITION_TABLE_MAGIC))
     if magic != PARTITION_TABLE_MAGIC:
         raise ValueError(f"{path} does not contain a partition table at 0x{PARTITION_TABLE_OFFSET:x}")
+    if path.stat().st_size > FLASH_SIZE:
+        raise ValueError(f"{path} exceeds the 16 MB factory flash layout")
 
 
 def read_app_board_version(source):
@@ -173,23 +180,31 @@ def merge_flash_parts(build_dir, output_dir, firmware_name, flasher_args):
     firmware = output_dir / firmware_name
     run_merge(chip, flasher_args, firmware, parts)
     validate_factory_image(firmware)
+    app = (build_dir / app_filename).read_bytes()
+    with firmware.open("rb") as factory:
+        factory.seek(FACTORY_APP_OFFSET)
+        if factory.read(len(app)) != app:
+            raise ValueError("factory image does not contain the selected OTA app at 0x10000")
     return firmware
 
 
-def write_index(output_dir, name, version, firmware_name, board_version):
+def write_index(output_dir, name, release):
+    board_version = release["board_version"]
     config = {
-        "name": name,
-        "version": version,
         "boardVersion": board_version,
-        "firmwareName": firmware_name,
-        "repoUrl": REPO_URL,
         "nvsStart": NVS_START,
         "nvsSize": NVS_SIZE,
+        "partitionTableOffset": PARTITION_TABLE_OFFSET,
+        "partitionTableSize": PARTITION_TABLE_SIZE,
+        "factoryAppOffset": FACTORY_APP_OFFSET,
+        "flashSize": FLASH_SIZE,
+        "chipId": ESP32S3_CHIP_ID,
+        "appDescOffset": ESP_APP_DESC_OFFSET,
+        "appProjectOffset": ESP_APP_DESC_OFFSET + ESP_APP_PROJECT_OFFSET,
+        "appProjectSize": ESP_APP_PROJECT_SIZE,
         "bundledRelease": {
-            "version": version,
-            "board_version": board_version,
-            "name": f"{version} bundled build",
-            "path": firmware_name,
+            **release,
+            "name": f"{release['version']} bundled build",
             "source": "bundled",
         },
     }
@@ -265,7 +280,7 @@ const flashButton = document.getElementById("flash-button");
 const progress = document.getElementById("progress");
 const statusEl = document.getElementById("status");
 const releaseMeta = document.getElementById("release-meta");
-let firmwareOptions = [CONFIG.bundledRelease];
+let firmwareOptions = [normalizeRelease(CONFIG.bundledRelease)];
 
 function setStatus(message, kind = "") {
   statusEl.textContent = message;
@@ -324,9 +339,10 @@ function updateReleaseMeta() {
 
 async function loadReleases() {
   const byVersion = new Map();
-  for (const release of [CONFIG.bundledRelease, ...(await loadManifestReleases())]) {
+  const releases = await loadManifestReleases().catch(() => []);
+  for (const release of [CONFIG.bundledRelease, ...releases]) {
     const normalized = normalizeRelease(release);
-    if (normalized) byVersion.set(normalized.version, normalized);
+    if (normalized && !byVersion.has(normalized.version)) byVersion.set(normalized.version, normalized);
   }
   firmwareOptions = Array.from(byVersion.values());
   renderReleases();
@@ -343,12 +359,56 @@ async function fetchFirmware(release) {
   const response = await fetch(release.path, { cache: "no-store" });
   if (!response.ok) throw new Error(`Failed to download firmware (${response.status}).`);
   const firmware = await response.arrayBuffer();
-  if (release.digest && release.digest.startsWith("sha256:")) {
-    const expected = release.digest.slice("sha256:".length);
-    const actual = await calculateSHA256(firmware);
-    if (actual !== expected) throw new Error("Firmware SHA256 verification failed.");
+  if (release.size && firmware.byteLength !== release.size) {
+    throw new Error("Firmware download has an unexpected size.");
+  }
+  if (release.digest) {
+    const expected = /^sha256:([a-f0-9]{64})$/i.exec(release.digest)?.[1];
+    if (!expected || await calculateSHA256(firmware) !== expected.toLowerCase()) {
+      throw new Error("Firmware SHA256 verification failed.");
+    }
   }
   return firmware;
+}
+
+function validateFactoryFirmware(firmware) {
+  const flash = new DataView(firmware);
+  const app = CONFIG.factoryAppOffset;
+  const minSize = app + CONFIG.appProjectOffset + CONFIG.appProjectSize;
+  if (flash.byteLength < minSize || flash.byteLength > CONFIG.flashSize ||
+      flash.getUint8(0) !== 0xE9 || flash.getUint16(12, true) !== CONFIG.chipId) {
+    throw new Error("Expected a full M45 ESP32-S3 factory image.");
+  }
+
+  let nvsMatches = false;
+  let factoryMatches = false;
+  const tableEnd = CONFIG.partitionTableOffset + CONFIG.partitionTableSize;
+  for (let entry = CONFIG.partitionTableOffset; entry < tableEnd; entry += 32) {
+    if (flash.getUint16(entry, true) !== 0x50AA) break;
+    const type = flash.getUint8(entry + 2);
+    const subtype = flash.getUint8(entry + 3);
+    const start = flash.getUint32(entry + 4, true);
+    const size = flash.getUint32(entry + 8, true);
+    if (type === 1 && subtype === 2) {
+      nvsMatches ||= start === CONFIG.nvsStart && size === CONFIG.nvsSize;
+    }
+    if (type === 0 && subtype === 0) {
+      factoryMatches ||= start === app && size >= minSize - app && size <= flash.byteLength - app;
+    }
+  }
+  if (!nvsMatches || !factoryMatches) {
+    throw new Error("Factory partition layout does not match this flasher.");
+  }
+  if (flash.getUint8(app) !== 0xE9 || flash.getUint16(app + 12, true) !== CONFIG.chipId ||
+      flash.getUint32(app + CONFIG.appDescOffset, true) !== 0xABCD5432) {
+    throw new Error("Factory image is missing its M45 application.");
+  }
+  const project = new Uint8Array(firmware, app + CONFIG.appProjectOffset, CONFIG.appProjectSize);
+  const end = project.indexOf(0);
+  const expected = CONFIG.boardVersion === "602" ? "M45-Gamma-602" : `M45-Board-${CONFIG.boardVersion}`;
+  if (end === -1 || String.fromCharCode(...project.subarray(0, end)) !== expected) {
+    throw new Error(`Factory image is not for board ${CONFIG.boardVersion}.`);
+  }
 }
 
 function flashParts(firmwareBytes, keepConfig) {
@@ -394,6 +454,11 @@ async function flashFirmware() {
 
   try {
     port = await navigator.serial.requestPort();
+    setStatus(`Downloading ${selected.version}...`);
+    const firmwareArrayBuffer = await fetchFirmware(selected);
+    validateFactoryFirmware(firmwareArrayBuffer);
+    const firmwareBytes = new Uint8Array(firmwareArrayBuffer);
+
     transport = new Transport(port);
     const loader = new ESPLoader({
       transport,
@@ -412,10 +477,14 @@ async function flashFirmware() {
 
     setStatus("Connecting...");
     await loader.main();
-
-    setStatus(`Downloading ${selected.version}...`);
-    const firmwareArrayBuffer = await fetchFirmware(selected);
-    const firmwareBytes = new Uint8Array(firmwareArrayBuffer);
+    if (loader.chip.IMAGE_CHIP_ID !== CONFIG.chipId) {
+      throw new Error("The selected serial port is not an ESP32-S3.");
+    }
+    const flashSize = await loader.detectFlashSize();
+    const sizeMb = /^([0-9]+)MB$/.exec(flashSize ?? "")?.[1];
+    if (!sizeMb || Number(sizeMb) * 1024 * 1024 < CONFIG.flashSize) {
+      throw new Error("The device needs at least 16 MB of detected flash.");
+    }
 
     const keepConfig = !eraseSettings.checked;
     const parts = flashParts(firmwareBytes, keepConfig);
@@ -468,6 +537,7 @@ if (!("serial" in navigator)) {
   setStatus("Use Chrome or Edge on a desktop browser with Web Serial support.", "error");
 }
 
+renderReleases();
 loadReleases();
 </script>
 </body>
@@ -512,21 +582,19 @@ def main():
 
         ota_firmware = copy_ota_image(app, output_dir)
         firmware = merge_flash_parts(build_dir, output_dir, firmware_name, flasher_args)
-        canonical_manifest = {
-            "releases": [
-                {
-                    "version": version,
-                    "board_version": board_version,
-                    "name": version,
-                    "ota_path": OTA_FIRMWARE_NAME,
-                    "flash_path": firmware_name,
-                }
-            ]
+        release = {
+            "version": version,
+            "board_version": board_version,
+            "name": version,
+            "ota_path": OTA_FIRMWARE_NAME,
+            "flash_path": firmware_name,
+            "size": firmware.stat().st_size,
+            "digest": "sha256:" + hashlib.sha256(firmware.read_bytes()).hexdigest(),
         }
         (output_dir / "canonical-releases.json").write_text(
-            json.dumps(canonical_manifest, indent=2) + "\n"
+            json.dumps({"releases": [release]}, indent=2) + "\n"
         )
-        write_index(output_dir, args.name, version, firmware_name, board_version)
+        write_index(output_dir, args.name, release)
         (output_dir / "version.txt").write_text(version + "\n")
     except (
         KeyError,

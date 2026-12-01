@@ -164,6 +164,10 @@ cancels the erase and boots normally.
 ### Updates And OTA
 
 Use the web flasher above for first install or USB recovery.
+The flasher checks the downloaded factory image’s board ID, partition layout,
+and published SHA-256 before connecting. It checks for an ESP32-S3 with at
+least 16 MB flash before writing. Confirm the revision printed on your board
+when choosing a package.
 
 OTA accepts either:
 
@@ -214,8 +218,10 @@ the actual target slot size at upload time.
 
 The Update page also has a separate **Install AxeOS** area. It accepts either a
 new merged single-file factory image or the legacy `esp-miner.bin` plus matching
-`www.bin` pair. Merged images contribute only their application image; M45 does
-not rewrite the bootloader, partition table, or NVS during an AxeOS install.
+`www.bin` pair. Dashboard installation requires matching saved AxeOS board
+settings because the merged upload contributes only its application. After a
+clean M45 install, use the matching AxeOS factory image over USB to restore
+the stock board settings and firmware together.
 
 After an OTA reboot, board identification and hardware initialization run before mining starts.
 Configuration-epoch checks erase incompatible newer settings before older

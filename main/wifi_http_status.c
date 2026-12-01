@@ -47,7 +47,7 @@ _Static_assert(CLOCK_PRESETS_JSON_SIZE >= 2 * (3 + 6 * M45_ASIC_CLOCK_PRESET_MAX
                "clock preset JSON capacity");
 _Static_assert(DOMAIN_HASHRATES_JSON_SIZE >= 2 * (3 + STRATUM_HASHRATE_MAX_ASICS *
                (3 + STRATUM_HASH_DOMAIN_COUNT * 12)), "domain JSON capacity");
-_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 768 + 512),
+_Static_assert(STATUS_JSON_BUFFER_SIZE >= 2 * (12288 + 2048 + CLOCK_PRESETS_JSON_SIZE + 768 + 512 + 32),
                "status response needs headroom for fault diagnostics");
 
 static void format_clock_presets_json(char dest[CLOCK_PRESETS_JSON_SIZE])
@@ -421,6 +421,7 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  "\"build_id\":\"%s\","
                  "\"build_time\":\"%s\","
                  "\"ota_supported\":%s,"
+                 "\"axeos_install_available\":%s,"
                  "\"retained_axeos_present\":%s,"
                  "\"retained_axeos_count\":%u,"
                  "\"ota_preserve_axeos_possible\":%s,"
@@ -578,6 +579,8 @@ esp_err_t wifi_http_status_send(httpd_req_t *req,
                  context->page_token, scratch->device_name, APP_BUILD_VERSION, APP_BUILD_ID,
                  APP_BUILD_TIME_UTC,
                  ota_supported ? "true" : "false",
+                 ota_supported && !context->setup_active && m45_config_axeos_install_allowed()
+                     ? "true" : "false",
                  retained_axeos_count > 0 ? "true" : "false",
                  (unsigned)retained_axeos_count,
                  ota_preserve_axeos_possible ? "true" : "false",

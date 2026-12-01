@@ -81,6 +81,7 @@ jobs:
           test "${#firmware[@]}" -eq 1
           test -s "${firmware[0]}"
           bash tests/run-ota-image.sh dist/web-flasher/esp-miner.bin "${firmware[0]}"
+          M45_FLASH_PACKAGE_DIRS=dist/web-flasher node --test tests/web-flasher.test.cjs
           jq -e --arg board "$BOARD_VERSION" \
             '.releases | length == 1 and .[0].board_version == $board' \
             dist/web-flasher/canonical-releases.json >/dev/null

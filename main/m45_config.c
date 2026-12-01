@@ -552,6 +552,11 @@ bool m45_config_hardware_identity_allowed(void)
     return m45_board_profile_matches_build(m45_config_board_profile());
 }
 
+bool m45_config_axeos_install_allowed(void)
+{
+    return g_axeos_board_identity_present && m45_config_hardware_identity_allowed();
+}
+
 const char *m45_config_imported_board_version(void)
 {
     if (g_axeos_board_identity_present) {

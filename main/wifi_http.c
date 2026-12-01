@@ -150,7 +150,7 @@ static bool partition_is_axeos(const esp_partition_t *partition)
     esp_app_desc_t description;
     return partition != NULL &&
            esp_ota_get_partition_description(partition, &description) == ESP_OK &&
-           strcmp(description.project_name, "esp-miner") == 0;
+           strncmp(description.project_name, "esp-miner", sizeof(description.project_name)) == 0;
 }
 
 static size_t retained_axeos_partition_count(void)
@@ -2951,6 +2951,10 @@ static esp_err_t ota_install_handler(httpd_req_t *req, bool install_axeos)
     if (g_setup_ap_active) {
         return send_json_error(req, "409 Conflict", "OTA is unavailable in setup mode");
     }
+    if (install_axeos && !m45_config_axeos_install_allowed()) {
+        return send_json_error(req, "409 Conflict",
+                               "AxeOS board settings are missing or mismatched. Use a matching factory image over USB.");
+    }
     if (!install_axeos && !m45_config_hardware_identity_allowed()) {
         return send_json_error(req, "409 Conflict", "firmware target does not match board");
     }
@@ -3103,6 +3107,10 @@ static esp_err_t axeos_www_install_handler(httpd_req_t *req)
     if (g_setup_ap_active) {
         return send_json_error(req, "409 Conflict",
                                "AxeOS installation is unavailable in setup mode");
+    }
+    if (!m45_config_axeos_install_allowed()) {
+        return send_json_error(req, "409 Conflict",
+                               "AxeOS board settings are missing or mismatched. Use a matching factory image over USB.");
     }
 
     const esp_partition_t *www_partition =

@@ -55,6 +55,33 @@ function dashboard() {
 const stopped = {asic_power_enabled: false, asic_ready: false, booting: false,
   hardware_fault: false, power_fault: 0, hardware_fault_msg: 'no BM1370 detected'};
 
+test('AxeOS install controls follow server eligibility even with a selected file', async () => {
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, {classList: {toggle() {}}, files: [{}]});
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    $: get, val: () => 'single', txt: (id, value) => { get(id).textContent = value; },
+    axeosInstallAvailable: false, axeosUploadInFlight: false,
+    confirm: () => { assert.fail('ineligible install opened a confirmation'); },
+  });
+  vm.runInContext(section('function setAxeosInstallState(', "$('axeos-format').onchange="), context);
+  context.syncAxeosInstallControls();
+  assert.equal(get('axeos-install').disabled, true);
+  assert.equal(get('axeos-install-state').textContent, 'UNAVAILABLE');
+  assert.match(get('axeos-install-summary').textContent, /USB/);
+  await context.installAxeos();
+
+  context.axeosInstallAvailable = true;
+  context.syncAxeosInstallControls();
+  assert.equal(get('axeos-install').disabled, false);
+  assert.equal(get('axeos-install-state').textContent, 'READY');
+  context.axeosUploadInFlight = true;
+  context.syncAxeosInstallControls();
+  assert.equal(get('axeos-install').disabled, true);
+});
+
 test('board profiles supply stock tuning, calibration, and voltage input precision', () => {
   for (const profile of [
     {clock: 400, voltage: 1150, presets: [350, 375, 380, 400, 410], step: '5'},

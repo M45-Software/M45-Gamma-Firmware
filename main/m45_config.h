@@ -129,6 +129,7 @@ typedef struct {
 esp_err_t m45_config_load(void);
 const DeviceConfig *m45_config_board_profile(void);
 bool m45_config_hardware_identity_allowed(void);
+bool m45_config_axeos_install_allowed(void);
 const char *m45_config_imported_board_version(void);
 esp_err_t m45_config_save(const m45_config_t *config);
 esp_err_t m45_config_set_runtime(const m45_config_t *config);
