@@ -163,7 +163,8 @@ static void check_bm1373(void)
     assert(requests[0][2] == 0x52 && requests[1][2] == 0x53);
     assert(requests[2][2] == 0x40 && requests[2][4] == 0);
     assert(requests[3][2] == 0x40 && requests[3][4] == 0x10);
-    assert(requests[8][2] == 0x41 && requests[8][4] == 0x04 && requests[8][5] == 0x58);
+    const uint8_t domain_end_write[] = {0x41, 0x09, 0x10, 0x58, 0x00, 0x01, 0xF1, 0x11};
+    assert(memcmp(requests[8] + 2, domain_end_write, sizeof(domain_end_write)) == 0);
     assert(wrote_register(0x51, 0xA8, 0xF00701F0));
     assert(wrote_register(0x51, 0x3C, 0x8000805A));
     assert(wrote_register(0x51, 0x10, 0x00001EB5));

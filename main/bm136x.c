@@ -29,7 +29,6 @@
 #define BM1373_HASH_COUNTING_NUMBER 0x00001EB5
 #define BM1373_FAST_BAUD 3000000
 #define BM1373_ASSIGNED_ADDRESS_STRIDE 0x10
-#define BM1373_COMMAND_ADDRESS_STRIDE 0x04
 
 typedef struct {
     uint8_t address;
@@ -372,7 +371,8 @@ static uint8_t initialize_bm1373(void *context)
     }
     for (unsigned domain = 0; domain < family->voltage_domains; ++domain) {
         const unsigned end_chip = ((domain + 1) * chips) / family->voltage_domains - 1;
-        if (!bm1373_write(0, end_chip * BM1373_COMMAND_ADDRESS_STRIDE, 0x58, 0x0001F111)) {
+        // Naja Duo register readback confirms writes use the assigned address.
+        if (!bm1373_write(0, end_chip * BM1373_ASSIGNED_ADDRESS_STRIDE, 0x58, 0x0001F111)) {
             return 0;
         }
     }

@@ -80,6 +80,7 @@ jobs:
           firmware=(dist/web-flasher/esp-miner-factory-"$BOARD_VERSION"-*.bin)
           test "${#firmware[@]}" -eq 1
           test -s "${firmware[0]}"
+          bash tests/run-ota-image.sh dist/web-flasher/esp-miner.bin "${firmware[0]}"
           jq -e --arg board "$BOARD_VERSION" \
             '.releases | length == 1 and .[0].board_version == $board' \
             dist/web-flasher/canonical-releases.json >/dev/null

@@ -16,6 +16,7 @@
 #include "bitaxe_fan.h"
 #include "build_info.h"
 #include "cJSON.h"
+#include "esp_app_format.h"
 #include "esp_check.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -42,6 +43,7 @@
 #include "m45_firmware_identity.h"
 #include "m45_fault_log.h"
 #include "m45_error_log.h"
+#include "m45_ota_image.h"
 #include "nvs_flash.h"
 #include "m45_oled.h"
 #include "stratum_minimal.h"
@@ -61,19 +63,14 @@
 #define HTTP_HANDLER_WARN_MS 100
 #define HTTP_JSON_BODY_DEADLINE_MS 30000
 #define LOG_CAPTURE_TIMEOUT_MS 5000
-#define OTA_UPLOAD_BUFFER_SIZE 4096
+#define OTA_UPLOAD_BUFFER_SIZE M45_OTA_IMAGE_BUFFER_SIZE
 #define OTA_UPLOAD_IDLE_TIMEOUT_MS 30000
 #define OTA_UPLOAD_TOTAL_TIMEOUT_MS (5U * 60U * 1000U)
-#define AXEOS_UPLOAD_MAX_SIZE (16U * 1024U * 1024U)
+#define OTA_UPLOAD_MAX_SIZE (16U * 1024U * 1024U)
 #define ASIC_POWER_TASK_STACK_BYTES 12288
 // Reboot handlers flush retained telemetry through NVS before restarting.
 #define REBOOT_TASK_STACK_BYTES 8192
 #define WWW_ERASE_CHUNK_SIZE (64U * 1024U)
-#define OTA_FACTORY_TABLE_OFFSET 0x8000
-#define OTA_FACTORY_TABLE_SIZE 0xC00
-
-#define OTA_PARTITION_ENTRY_SIZE 32
-#define OTA_FACTORY_IMAGE_MAGIC 0xE9
 #define SETUP_SCAN_MAX_APS 12
 #define SETUP_AP_CHANNEL 6
 #define SETUP_AP_MAX_CLIENTS 4
@@ -81,6 +78,11 @@
 #define SETUP_AP_IP1 45
 #define SETUP_AP_IP2 0
 #define SETUP_AP_IP3 1
+
+_Static_assert(M45_OTA_APP_DESC_OFFSET ==
+               sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) &&
+               M45_OTA_APP_PREFIX_SIZE == M45_OTA_APP_DESC_OFFSET + sizeof(esp_app_desc_t),
+               "OTA prefix must include the ESP application descriptor");
 
 static const char *TAG = "wifi_http";
 static EventGroupHandle_t g_wifi_events;
@@ -551,55 +553,6 @@ static bool request_has_bad_page_token(httpd_req_t *req)
     return strcmp(token, g_page_token) != 0;
 }
 
-static uint32_t read_le32(const uint8_t *data)
-{
-    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
-           ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-}
-
-static bool ota_factory_app_range(const uint8_t *table, size_t *image_offset,
-                                  size_t *image_size)
-{
-    for (size_t offset = 0; offset + OTA_PARTITION_ENTRY_SIZE <= OTA_FACTORY_TABLE_SIZE;
-         offset += OTA_PARTITION_ENTRY_SIZE) {
-        const uint8_t *entry = table + offset;
-        if (entry[0] == 0xff && entry[1] == 0xff) {
-            break;
-        }
-        if (entry[0] != 0xaa || entry[1] != 0x50) {
-            return false;
-        }
-        if (entry[2] != ESP_PARTITION_TYPE_APP) {
-            continue;
-        }
-        const uint32_t app_offset = read_le32(entry + 4);
-        const uint32_t app_size = read_le32(entry + 8);
-        if (app_offset == 0 || app_size == 0) {
-            return false;
-        }
-        *image_offset = app_offset;
-        *image_size = app_size;
-        return true;
-    }
-    return false;
-}
-
-static esp_err_t validate_axeos_identity(const esp_partition_t *partition,
-                                         char *message, size_t message_size)
-{
-    esp_app_desc_t description;
-    const esp_err_t err = esp_ota_get_partition_description(partition, &description);
-    if (err != ESP_OK) {
-        snprintf(message, message_size, "unable to read AxeOS firmware identity");
-        return err;
-    }
-    if (strcmp(description.project_name, "esp-miner") != 0) {
-        snprintf(message, message_size, "firmware is not an AxeOS esp-miner image");
-        return ESP_ERR_INVALID_VERSION;
-    }
-    return ESP_OK;
-}
-
 static bool firmware_config_epoch(const char *version, uint32_t *epoch)
 {
     if (version == NULL || epoch == NULL ||
@@ -618,14 +571,18 @@ static bool firmware_config_epoch(const char *version, uint32_t *epoch)
     return true;
 }
 
-static esp_err_t validate_ota_identity(const esp_partition_t *partition,
-                                       char *message, size_t message_size,
-                                       uint32_t *config_epoch)
+static esp_err_t validate_ota_identity(const uint8_t *prefix, bool install_axeos,
+                                      char *message, size_t message_size,
+                                      uint32_t *config_epoch)
 {
-    esp_app_desc_t candidate = {0};
-    if (esp_ota_get_partition_description(partition, &candidate) != ESP_OK) {
-        strlcpy(message, "firmware identity is unreadable", message_size);
-        return ESP_ERR_INVALID_RESPONSE;
+    esp_app_desc_t candidate;
+    memcpy(&candidate, prefix + M45_OTA_APP_DESC_OFFSET, sizeof(candidate));
+    if (install_axeos) {
+        if (strncmp(candidate.project_name, "esp-miner", sizeof(candidate.project_name)) != 0) {
+            strlcpy(message, "firmware is not an AxeOS esp-miner image", message_size);
+            return ESP_ERR_INVALID_VERSION;
+        }
+        return ESP_OK;
     }
     if (strcmp(M45_FIRMWARE_BOARD_VERSION, M45_LEGACY_BOARD_VERSION) == 0 &&
         strncmp(candidate.project_name, "M45-Firmware", sizeof(candidate.project_name)) == 0) {
@@ -2926,6 +2883,66 @@ static esp_err_t block_alert_dismiss_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true,\"block_alert_active\":false}");
 }
 
+typedef struct {
+    httpd_req_t *req;
+    size_t remaining;
+    uint64_t start_us;
+    uint64_t last_progress_us;
+    unsigned chunks;
+} ota_upload_t;
+
+static bool ota_upload_timed_out(const ota_upload_t *upload, uint64_t now_us)
+{
+    return now_us - upload->start_us >= (uint64_t)OTA_UPLOAD_TOTAL_TIMEOUT_MS * 1000ULL ||
+           now_us - upload->last_progress_us >= (uint64_t)OTA_UPLOAD_IDLE_TIMEOUT_MS * 1000ULL;
+}
+
+static esp_err_t ota_upload_read(void *context, uint8_t *buffer, size_t size)
+{
+    ota_upload_t *upload = context;
+    if (size > upload->remaining) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    while (size != 0) {
+        if (ota_upload_timed_out(upload, http_now_us())) {
+            return ESP_ERR_TIMEOUT;
+        }
+        const int received = httpd_req_recv(upload->req, (char *)buffer, size);
+        if (received == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (received <= 0) {
+            return ESP_FAIL;
+        }
+        const uint64_t now_us = http_now_us();
+        if (ota_upload_timed_out(upload, now_us)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        upload->last_progress_us = now_us;
+        upload->remaining -= received;
+        buffer += received;
+        size -= received;
+        if (++upload->chunks % 16 == 0) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t ota_upload_error(httpd_req_t *req, esp_err_t err)
+{
+    if (err == ESP_ERR_TIMEOUT) {
+        return send_json_error(req, "408 Request Timeout", "firmware upload timed out");
+    }
+    if (err == ESP_ERR_INVALID_SIZE) {
+        return send_json_error(req, "413 Payload Too Large", "invalid firmware size");
+    }
+    if (err == ESP_ERR_INVALID_RESPONSE) {
+        return send_json_error(req, "400 Bad Request", "invalid application image");
+    }
+    return send_json_error(req, "500 Internal Server Error", "firmware upload failed");
+}
+
 static esp_err_t ota_install_handler(httpd_req_t *req, bool install_axeos)
 {
     if (request_has_bad_page_token(req)) {
@@ -2937,9 +2954,7 @@ static esp_err_t ota_install_handler(httpd_req_t *req, bool install_axeos)
     if (!install_axeos && !m45_config_hardware_identity_allowed()) {
         return send_json_error(req, "409 Conflict", "firmware target does not match board");
     }
-    const size_t maximum_upload_size =
-        install_axeos ? AXEOS_UPLOAD_MAX_SIZE : (9U * 1024U * 1024U);
-    if (req->content_len <= 0 || (size_t)req->content_len > maximum_upload_size) {
+    if (req->content_len < M45_OTA_APP_PREFIX_SIZE || req->content_len > OTA_UPLOAD_MAX_SIZE) {
         return send_json_error(req, "413 Payload Too Large", "invalid firmware size");
     }
 
@@ -2961,173 +2976,80 @@ static esp_err_t ota_install_handler(httpd_req_t *req, bool install_axeos)
         return send_json_error(req, "500 Internal Server Error", "out of memory");
     }
 
-    uint8_t partition_table[OTA_FACTORY_TABLE_SIZE] = {0};
-    size_t table_bytes = 0;
-    size_t image_offset = SIZE_MAX;
-    size_t image_size = 0;
-    size_t written = 0;
-    int remaining = req->content_len;
-    size_t received = 0;
-    int chunks = 0;
-    esp_ota_handle_t ota_handle = 0;
-    bool ota_started = false;
-    bool factory_table_checked = false;
-    const uint64_t upload_started_us = http_now_us();
-    uint64_t last_progress_us = upload_started_us;
-
-    while (remaining > 0) {
-        const uint64_t now_us = http_now_us();
-        if (now_us - upload_started_us >=
-                (uint64_t)OTA_UPLOAD_TOTAL_TIMEOUT_MS * 1000ULL ||
-            now_us - last_progress_us >=
-                (uint64_t)OTA_UPLOAD_IDLE_TIMEOUT_MS * 1000ULL) {
-            if (ota_started) {
-                esp_ota_abort(ota_handle);
-            }
-            free(buf);
-            return send_json_error(req, "408 Request Timeout", "firmware upload timed out");
-        }
-
-        const int recv_len = httpd_req_recv(req, (char *)buf,
-                                            remaining < OTA_UPLOAD_BUFFER_SIZE
-                                                ? remaining
-                                                : OTA_UPLOAD_BUFFER_SIZE);
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        }
-        if (recv_len <= 0) {
-            if (ota_started) {
-                esp_ota_abort(ota_handle);
-            }
-            free(buf);
-            return send_json_error(req, "500 Internal Server Error", "upload failed");
-        }
-        const uint64_t received_us = http_now_us();
-        if (received_us - upload_started_us >=
-                (uint64_t)OTA_UPLOAD_TOTAL_TIMEOUT_MS * 1000ULL ||
-            received_us - last_progress_us >=
-                (uint64_t)OTA_UPLOAD_IDLE_TIMEOUT_MS * 1000ULL) {
-            if (ota_started) {
-                esp_ota_abort(ota_handle);
-            }
-            free(buf);
-            return send_json_error(req, "408 Request Timeout", "firmware upload timed out");
-        }
-        last_progress_us = received_us;
-
-        const size_t chunk_start = received;
-        const size_t chunk_end = received + (size_t)recv_len;
-
-        if (image_offset == SIZE_MAX && chunk_start == 0 && buf[0] == OTA_FACTORY_IMAGE_MAGIC) {
-            image_offset = 0;
-            image_size = (size_t)req->content_len;
-        }
-
-        if (!factory_table_checked && chunk_end > OTA_FACTORY_TABLE_OFFSET &&
-            table_bytes < OTA_FACTORY_TABLE_SIZE) {
-            size_t copy_start =
-                chunk_start > OTA_FACTORY_TABLE_OFFSET ? chunk_start : OTA_FACTORY_TABLE_OFFSET;
-            size_t copy_end = chunk_end < OTA_FACTORY_TABLE_OFFSET + OTA_FACTORY_TABLE_SIZE
-                                  ? chunk_end
-                                  : OTA_FACTORY_TABLE_OFFSET + OTA_FACTORY_TABLE_SIZE;
-            if (copy_end > copy_start) {
-                const size_t table_offset = copy_start - OTA_FACTORY_TABLE_OFFSET;
-                memcpy(partition_table + table_offset, buf + (copy_start - chunk_start),
-                       copy_end - copy_start);
-                if (table_offset == table_bytes) {
-                    table_bytes += copy_end - copy_start;
-                }
-            }
-            if (table_bytes >= OTA_FACTORY_TABLE_SIZE) {
-                factory_table_checked = true;
-                size_t factory_image_offset = SIZE_MAX;
-                size_t factory_image_size = 0;
-                if (ota_factory_app_range(partition_table, &factory_image_offset,
-                                          &factory_image_size)) {
-                    if (factory_image_offset > 0) {
-                        if (ota_started) {
-                            esp_ota_abort(ota_handle);
-                            ota_handle = 0;
-                            ota_started = false;
-                            written = 0;
-                        }
-                        image_offset = factory_image_offset;
-                        image_size = factory_image_size;
-                        ESP_LOGI(TAG, "OTA factory image app at 0x%x size 0x%x",
-                                 (unsigned)image_offset, (unsigned)image_size);
-                    }
-                } else if (image_offset == SIZE_MAX) {
-                    free(buf);
-                    return send_json_error(req, "400 Bad Request",
-                                           "unsupported firmware image");
-                }
-            }
-        }
-
-        if (image_offset != SIZE_MAX) {
-            size_t image_end = image_size > SIZE_MAX - image_offset
-                                   ? (size_t)req->content_len
-                                   : image_offset + image_size;
-            if (image_end > (size_t)req->content_len) {
-                image_end = (size_t)req->content_len;
-            }
-            const size_t write_start = chunk_start > image_offset ? chunk_start : image_offset;
-            const size_t write_end = chunk_end < image_end ? chunk_end : image_end;
-            if (write_end > write_start) {
-                const size_t buf_offset = write_start - chunk_start;
-                const size_t write_len = write_end - write_start;
-                if (!ota_started) {
-                    if (buf[buf_offset] != OTA_FACTORY_IMAGE_MAGIC) {
-                        free(buf);
-                        return send_json_error(req, "400 Bad Request", "invalid app image");
-                    }
-                    esp_err_t err = esp_ota_begin(ota_partition, OTA_SIZE_UNKNOWN, &ota_handle);
-                    if (err != ESP_OK) {
-                        free(buf);
-                        return send_json_error(req, "500 Internal Server Error", "OTA begin failed");
-                    }
-                    ota_started = true;
-                }
-                if (written + write_len > ota_partition->size ||
-                    esp_ota_write(ota_handle, buf + buf_offset, write_len) != ESP_OK) {
-                    esp_ota_abort(ota_handle);
-                    free(buf);
-                    return send_json_error(req, "500 Internal Server Error", "OTA write failed");
-                }
-                written += write_len;
-            }
-        } else if (chunk_end >= OTA_FACTORY_TABLE_OFFSET + OTA_FACTORY_TABLE_SIZE) {
-            free(buf);
-            return send_json_error(req, "400 Bad Request", "unsupported firmware image");
-        }
-
-        received = chunk_end;
-        remaining -= recv_len;
-        if (++chunks % 16 == 0) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
+    const uint64_t started_us = http_now_us();
+    ota_upload_t upload = {
+        .req = req,
+        .remaining = req->content_len,
+        .start_us = started_us,
+        .last_progress_us = started_us,
+    };
+    m45_ota_image_t image;
+    esp_err_t err = m45_ota_image_read_prefix(upload.remaining, ota_upload_read, &upload, buf, &image);
+    if (err != ESP_OK) {
+        free(buf);
+        return ota_upload_error(req, err);
     }
 
+    // Reject a different board or unsupported config before erasing the destination.
+    char identity_error[128] = "";
+    uint32_t candidate_config_epoch = 0;
+    err = validate_ota_identity(buf, install_axeos, identity_error,
+                                sizeof(identity_error), &candidate_config_epoch);
+    if (err != ESP_OK) {
+        free(buf);
+        return send_json_error(req, "400 Bad Request", identity_error);
+    }
+    if (ota_partition->size < M45_OTA_APP_PREFIX_SIZE ||
+        (!image.factory && image.app_size > ota_partition->size)) {
+        free(buf);
+        return ota_upload_error(req, ESP_ERR_INVALID_SIZE);
+    }
+
+    esp_ota_handle_t ota_handle;
+    err = esp_ota_begin(ota_partition, OTA_SIZE_UNKNOWN, &ota_handle);
+    if (err != ESP_OK) {
+        free(buf);
+        return send_json_error(req, "500 Internal Server Error", "OTA begin failed");
+    }
+    err = esp_ota_write(ota_handle, buf, M45_OTA_APP_PREFIX_SIZE);
+    size_t app_remaining = image.app_size - M45_OTA_APP_PREFIX_SIZE;
+    size_t available = ota_partition->size - M45_OTA_APP_PREFIX_SIZE;
+    while (err == ESP_OK && app_remaining != 0) {
+        const size_t chunk = app_remaining > OTA_UPLOAD_BUFFER_SIZE
+                                 ? OTA_UPLOAD_BUFFER_SIZE : app_remaining;
+        err = ota_upload_read(&upload, buf, chunk);
+        if (err != ESP_OK) {
+            break;
+        }
+        const size_t write_len = chunk > available ? available : chunk;
+        // Factory partitions include erased padding. Accept a larger source
+        // partition on older layouts if the application fits in the slot.
+        if (!m45_ota_image_padding_is_erased(buf + write_len, chunk - write_len)) {
+            err = ESP_ERR_INVALID_SIZE;
+            break;
+        }
+        if (write_len != 0) {
+            err = esp_ota_write(ota_handle, buf, write_len);
+        }
+        available -= write_len;
+        app_remaining -= chunk;
+    }
+    while (err == ESP_OK && upload.remaining != 0) {
+        // Consume the rest of a factory upload without writing its other partitions.
+        const size_t chunk = upload.remaining > OTA_UPLOAD_BUFFER_SIZE
+                                 ? OTA_UPLOAD_BUFFER_SIZE : upload.remaining;
+        err = ota_upload_read(&upload, buf, chunk);
+    }
     free(buf);
-    if (!ota_started || written == 0) {
-        return send_json_error(req, "400 Bad Request", "empty app image");
+    if (err != ESP_OK) {
+        esp_ota_abort(ota_handle);
+        return ota_upload_error(req, err);
     }
-    esp_err_t err = esp_ota_end(ota_handle);
+    err = esp_ota_end(ota_handle);
     if (err != ESP_OK) {
         char message[96];
         snprintf(message, sizeof(message), "OTA validation failed: %s", esp_err_to_name(err));
         return send_json_error(req, "500 Internal Server Error", message);
-    }
-    char identity_error[128] = "";
-    uint32_t candidate_config_epoch = 0;
-    err = install_axeos
-              ? validate_axeos_identity(ota_partition, identity_error,
-                                        sizeof(identity_error))
-              : validate_ota_identity(ota_partition, identity_error,
-                                      sizeof(identity_error),
-                                      &candidate_config_epoch);
-    if (err != ESP_OK) {
-        return send_json_error(req, "400 Bad Request", identity_error);
     }
     err = esp_ota_set_boot_partition(ota_partition);
     if (err != ESP_OK) {

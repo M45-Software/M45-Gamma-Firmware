@@ -63,6 +63,7 @@ idf_component_register(
         "m45_log_buffer.c"
         "mining.c"
         "m45_oled.c"
+        "m45_ota_image.c"
         "i2c_bitaxe.c"
         "stratum_minimal.c"
         "stratum_payout.c"

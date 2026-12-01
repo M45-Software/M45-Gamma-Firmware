@@ -6,3 +6,4 @@ typedef int esp_err_t;
 #define ESP_ERR_NO_MEM 2
 #define ESP_ERR_INVALID_SIZE 3
 #define ESP_ERR_NVS_NOT_FOUND 4
+#define ESP_ERR_INVALID_RESPONSE 5

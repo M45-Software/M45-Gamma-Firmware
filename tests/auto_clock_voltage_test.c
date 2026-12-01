@@ -166,22 +166,24 @@ static void max_tests(void)
     assert(auto_clock_base_voltage_mv(400, -500) == 1100);
 }
 
-static void twelve_volt_tests(bool supra_hex)
+static void twelve_volt_tests(unsigned stock_mhz, unsigned stock_mv, unsigned stop_low_mv,
+                              unsigned watch_low_mv, unsigned stop_high_mv,
+                              unsigned min_core_mv, unsigned current_limit_da)
 {
-    const unsigned stock_mv = supra_hex ? 1166 : 1150;
-    const unsigned stock_mhz = supra_hex ? 490 : 525;
+    assert(m45_config_stock_frequency_mhz() == stock_mhz);
+    assert(m45_config_stock_voltage_mv() == stock_mv);
     reset(stock_mhz, stock_mv);
     set_default_safety_limits(&config);
-    assert(config.safety_input_voltage_min_mv == (supra_hex ? 11000 : 10500));
-    assert(config.safety_input_voltage_expected_min_mv == (supra_hex ? 11500 : 11000));
+    assert(config.safety_input_voltage_min_mv == stop_low_mv);
+    assert(config.safety_input_voltage_expected_min_mv == watch_low_mv);
     assert(config.safety_input_voltage_expected_max_mv == 13200);
-    assert(config.safety_input_voltage_max_mv == 14800);
-    assert(config.safety_asic_voltage_min_mv == (supra_hex ? 835 : 1000));
-    assert(config.safety_iout_fault_deciamps == (supra_hex ? 300 : 550));
+    assert(config.safety_input_voltage_max_mv == stop_high_mv);
+    assert(config.safety_asic_voltage_min_mv == min_core_mv);
+    assert(config.safety_iout_fault_deciamps == current_limit_da);
     averaged.read_vin = raw.read_vin = 12.05f;
     step(100, 60);
     assert(!g_auto_clock_status.input_voltage_limited);
-    raw.read_vin = supra_hex ? 11.49f : 10.99f;
+    raw.read_vin = (watch_low_mv - 10) / 1000.0f;
     step(150, 60);
     assert(g_auto_clock_status.input_voltage_limited);
 }
@@ -203,10 +205,26 @@ int main(void) {
         puts("Max stock tuning, clock presets and voltage bounds passed");
         return 0;
     }
-    if (strcmp(M45_FIRMWARE_BOARD_VERSION, "702") == 0 || strcmp(M45_FIRMWARE_BOARD_VERSION, "801") == 0) {
-        twelve_volt_tests(strcmp(M45_FIRMWARE_BOARD_VERSION, "702") == 0);
-        puts("12 V board stock limits and Auto Clock input guard passed");
-        return 0;
+    const struct {
+        const char *board;
+        unsigned stock_mhz, stock_mv, stop_low_mv, watch_low_mv, stop_high_mv, min_core_mv, limit_da;
+    } twelve_volt_profiles[] = {
+        {"303", 485, 1200, 11000, 11500, 14800, 835, 300},
+        {"702", 490, 1166, 11000, 11500, 14800, 835, 300},
+        {"801", 525, 1150, 10500, 11000, 14800, 1000, 550},
+        {"1201", 327, 1000, 10500, 11000, 14000, 900, 550},
+        {"1300", 690, 1200, 10500, 11000, 14000, 1000, 1600},
+    };
+    for (size_t i = 0; i < sizeof(twelve_volt_profiles) / sizeof(twelve_volt_profiles[0]); ++i) {
+        if (strcmp(M45_FIRMWARE_BOARD_VERSION, twelve_volt_profiles[i].board) == 0) {
+            twelve_volt_tests(twelve_volt_profiles[i].stock_mhz, twelve_volt_profiles[i].stock_mv,
+                              twelve_volt_profiles[i].stop_low_mv, twelve_volt_profiles[i].watch_low_mv,
+                              twelve_volt_profiles[i].stop_high_mv, twelve_volt_profiles[i].min_core_mv,
+                              twelve_volt_profiles[i].limit_da);
+            printf("12 V board %s stock limits and Auto Clock input guard passed\n",
+                   twelve_volt_profiles[i].board);
+            return 0;
+        }
     }
     reset(850, 1150);
     for (unsigned t = 100; t <= 10100; t += 5000) step(t, 55);

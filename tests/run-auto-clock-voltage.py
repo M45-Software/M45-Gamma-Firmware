@@ -44,7 +44,7 @@ for name in ['auto_clock_preset_frequency', 'auto_clock_preset_count', 'auto_clo
 with tempfile.TemporaryDirectory(prefix='m45-auto-clock-') as directory:
     out = pathlib.Path(directory)
     (out / 'test.c').write_text(code.replace('/* CONTROLLER_UNDER_TEST */', helpers))
-    for board in ('602', '650', '201', '2.2', '702', '801'):
+    for board in ('602', '650', '201', '2.2', '303', '702', '801', '1201', '1300'):
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                         '-fsanitize=address,undefined', '-g', '-I' + str(ROOT / 'tests/diagnostic_stubs'),
                         '-I' + str(ROOT / 'main'), f'-DM45_FIRMWARE_BOARD_VERSION="{board}"',

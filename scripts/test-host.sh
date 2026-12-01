@@ -12,6 +12,7 @@ for test_script in \
     tests/run-asic-rx-quiesce.py \
     tests/run-bm136x.py \
     tests/run-bm1397.py \
+    tests/run-ota-upload.py \
     tests/run-color-display.py \
     tests/run-auto-clock-voltage.py; do
     python3 "$test_script"
@@ -21,6 +22,7 @@ for test_script in \
     tests/run-aux-thermal.sh \
     tests/run-fault-diagnostics.sh \
     tests/run-tps-readback.sh \
+    tests/run-ota-image.sh \
     tests/run-chip-detection.sh; do
     bash "$test_script"
 done

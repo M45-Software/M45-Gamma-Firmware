@@ -80,6 +80,16 @@ console because GPIO43 and GPIO44 carry I2C.
 CI builds the 25 targets above. Physical validation is pending for every
 profile on this branch, including Gamma 602.
 
+For bench validation, record the board revision, firmware commit, and power
+supply. At stock settings, check board identity, ASIC count, input voltage,
+core voltage per domain, fan tachometers, temperature channels, and an
+accepted pool share. Verify ASIC Off/On, a cold restart, the setup and recovery
+display, and a same-board OTA update. On multi-domain boards, compare the
+reported full regulator rail with the per-domain setting. On Gamma Hex 1300,
+also record regulator temperature and output current under sustained stock
+load while the compensation and current limits are under upstream review.
+[ESP-Miner issue #2138](https://github.com/bitaxeorg/ESP-Miner/issues/2138)
+
 Stock tuning is `425 MHz / 1400 mV` for Max, `485 MHz / 1200 mV` for Ultra and
 Hex, `490 MHz / 1166 mV` for Supra and Supra Hex, `525 MHz / 1150 mV` for
 Gamma 600–603 and Gamma Turbo, `400 MHz / 1150 mV` for Gamma Duo 650,
@@ -163,7 +173,8 @@ OTA accepts either:
   writing M45 configuration. Stratum V2 and hardware tuning settings are not
   imported.
 - `esp-miner-factory-<board>-*.bin`, the merged single-file image used by the USB
-  web flasher and full-flash tools.
+  web flasher and full-flash tools. The M45 dashboard accepts it over OTA and
+  installs its application partition.
 - `M45-Firmware.bin`, a compatibility copy of the raw application image in
   local OTA packages.
 
@@ -187,7 +198,8 @@ An older M45 installation without a saved board ID or AxeOS identity is
 treated as Gamma 602. Settings-only resets preserve the saved board ID.
 
 OTA images carry a board identity and a configuration epoch. Select an image
-for the board shown in the dashboard. Firmware
+for the board shown in the dashboard. M45 validates the image identity before
+erasing the destination OTA slot. Firmware
 release numbers may move forward or backward. When installing firmware with an
 older configuration epoch, settings are erased before it boots. At startup,
 firmware also checks the stored settings schema before reading any setting; a
